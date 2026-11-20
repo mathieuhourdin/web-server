@@ -10,6 +10,7 @@ pub mod plume;
 pub mod model;
 pub mod persist;
 pub mod routes;
+mod sharing_reach;
 pub mod transcription;
 pub(crate) mod translation;
 mod transcription_pipeline;

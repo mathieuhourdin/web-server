@@ -549,7 +549,7 @@ async fn conversations_migration_privacy_membership_concurrency_and_trace_source
     .await
     .unwrap()
     .0;
-    assert_eq!(read.source_message_ids.as_ref().unwrap().len(), 2);
+    assert_eq!(read.trace.source_message_ids.as_ref().unwrap().len(), 2);
     pool.get()
         .unwrap()
         .batch_execute(&format!(
@@ -576,7 +576,7 @@ async fn conversations_migration_privacy_membership_concurrency_and_trace_source
     .await
     .unwrap()
     .0;
-    assert!(reader.source_message_ids.is_none());
+    assert!(reader.trace.source_message_ids.is_none());
     assert!(!serde_json::to_value(reader)
         .unwrap()
         .as_object()

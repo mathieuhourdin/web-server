@@ -48,8 +48,8 @@ use super::{
     enums::{TraceComplementAudienceMode, TraceSharingSensitivity, TraceStatus, TraceType},
     llm_qualify,
     model::{
-        NewTrace, PatchTraceDto, Trace, TraceContentImage, TraceListItem, TraceReadableView,
-        UpdateTraceDto,
+        NewTrace, PatchTraceDto, Trace, TraceContentImage, TraceDetailView, TraceListItem,
+        TraceReadableView, UpdateTraceDto,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -2312,7 +2312,7 @@ pub async fn get_trace_route(
     Extension(pool): Extension<DbPool>,
     Extension(session): Extension<Session>,
     Path(id): Path<Uuid>,
-) -> Result<Json<TraceReadableView>, PpdcError> {
+) -> Result<Json<TraceDetailView>, PpdcError> {
     let session_user_id = session.user_id.ok_or_else(PpdcError::unauthorized)?;
     let trace = Trace::find_full_trace(id, &pool)?;
     let is_owner = trace.user_id == session_user_id;
@@ -2320,9 +2320,13 @@ pub async fn get_trace_route(
         return Err(PpdcError::unauthorized());
     }
     let trace = finalize_expired_trace_if_needed(trace, &pool, Some(session.id)).await?;
+    let sharing_reach = super::sharing_reach::for_reader(&trace, session_user_id, &pool)?;
     let view = trace_to_readable_view(trace, is_owner);
     let mut items = attach_seen_state_to_trace_readable_views(session_user_id, vec![view], &pool)?;
-    Ok(Json(items.remove(0)))
+    Ok(Json(TraceDetailView {
+        trace: items.remove(0),
+        sharing_reach,
+    }))
 }
 
 #[debug_handler]

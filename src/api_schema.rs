@@ -239,6 +239,7 @@ fn purpose(method: &str, path: &str, fallback: &str) -> String {
         ("POST","/posts/:id/distribution_events")=>"Record an idempotent post distribution event, update feed position and dispatch to selected eligible recipients. Does not create another durable publication or access grants.",
         ("PUT","/traces/:id/plume")=>"Give one plume to accessible finalized writing by someone else. Idempotent; no request body. Returns plume_count and plumed_by_me.",
         ("DELETE","/traces/:id/plume")=>"Retract your own plume, including after access revocation; inaccessible trace totals are not disclosed.",
+        ("GET","/traces/:id")=>"Read an accessible trace. The optional display badge sharing_reach is small_circle, limited or null; audience counts and identities are not exposed by this field.",
         ("GET","/traces/:id/plumes")=>"List people who gave a plume, newest first, with pagination. Trace author only.",
         ("PUT","/traces/:id/post")=>"Prepare/update the caller's trace publication. Configure grants/audiences before publishing. Supports all/none/selected notification targeting; a published-to-published update does not resend publication alerts.",
         ("GET","/posts/:id/notification_settings")=>"Read notification mode and selected recipient IDs; only the publisher can read the selection.",
@@ -338,6 +339,9 @@ pub async fn schema() -> Json<Value> {
             }
             if path.contains("traces") || path.ends_with("/feed") || path == "/feed" {
                 operation["x-related-contracts"] = json!(["/api/docs?topic=trace_translations"]);
+            }
+            if path == "/traces/:id" && op.method == "GET" {
+                operation["x-related-contracts"] = json!(["/api/docs?topic=trace_translations", "/api/docs?topic=social_updates"]);
             }
             if matches!(path.as_str(), "/feed" | "/posts/feed" | "/me/feed") {
                 operation["x-related-contracts"] = json!(["/api/docs?topic=trace_translations", "/api/docs?topic=feed_mentions"]);

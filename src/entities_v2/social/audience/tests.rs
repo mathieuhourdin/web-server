@@ -213,7 +213,7 @@ async fn trace_languages_persist_without_ai_and_reach_readers() {
         NewPostGrantDto { grantee_user_id: Some(f.reader), grantee_scope: None, access_level: None }, &f.pool).unwrap();
     let mut session = Session::anonymous(); session.user_id = Some(f.reader);
     let read = get_trace_route(Extension(f.pool.clone()), Extension(session), Path(id)).await.unwrap().0;
-    assert_eq!(read.language_code.as_deref(), Some("fr"));
+    assert_eq!(read.trace.language_code.as_deref(), Some("fr"));
     let (journal, _) = Trace::get_shared_for_journal_paginated(f.reader, f.journal, 0, 20, None, &f.pool).unwrap();
     assert_eq!(journal.iter().find(|t| t.id == id).unwrap().language_code.as_deref(), Some("fr"));
     let (feed, _) = find_feed_items_paginated(f.reader, None, 0, 20, &f.pool).unwrap();
@@ -242,7 +242,7 @@ async fn continuation_previews_are_batched_and_follow_reader_permissions() {
     }
     async fn read(f:&Fixture,user:Uuid,id:Uuid)->crate::entities_v2::trace::model::TraceReadableView {
         let mut session=Session::anonymous();session.user_id=Some(user);
-        get_trace_route(Extension(f.pool.clone()),Extension(session),Path(id)).await.unwrap().0
+        get_trace_route(Extension(f.pool.clone()),Extension(session),Path(id)).await.unwrap().0.trace
     }
     share(&f,child_post);
     let hidden=read(&f,f.reader,child).await;
@@ -353,7 +353,7 @@ async fn translation_messages_are_batched_personal_and_completed_only() {
     assert_eq!(items[0].translation_message.as_ref().unwrap().id,other.id);
     let session=|user| {let mut session=Session::anonymous();session.user_id=Some(user);session};
     let read=get_trace_route(Extension(f.pool.clone()),Extension(session(f.reader)),Path(trace)).await.unwrap().0;
-    assert_eq!(read.translation_message.unwrap().id,latest.id);
+    assert_eq!(read.trace.translation_message.unwrap().id,latest.id);
     let query=serde_json::from_value(serde_json::json!({})).unwrap();
     let journal=get_traces_for_journal_route(Extension(f.pool.clone()),Extension(session(f.reader)),Path(f.journal),Query(query)).await.unwrap().0;
     assert_eq!(journal.items.iter().find(|t|t.id==trace).unwrap().translation_message.as_ref().unwrap().id,latest.id);
@@ -369,7 +369,7 @@ async fn translation_messages_are_batched_personal_and_completed_only() {
     f.pool.get().unwrap().batch_execute(&format!(
         "INSERT INTO user_blocks(blocker_user_id,blocked_user_id) VALUES('{}','{}')",f.reader,f.stranger)).unwrap();
     let read=get_trace_route(Extension(f.pool.clone()),Extension(session(f.reader)),Path(trace)).await.unwrap().0;
-    assert!(read.translation_message.is_none());
+    assert!(read.trace.translation_message.is_none());
     f.pool.get().unwrap().batch_execute(&format!(
         "UPDATE post_grants SET status='REVOKED' WHERE post_id='{}' AND grantee_user_id='{}'",post.id,f.reader)).unwrap();
     assert!(get_trace_route(Extension(f.pool.clone()),Extension(session(f.reader)),Path(trace)).await.is_err());
@@ -554,7 +554,7 @@ async fn writing_threads_chain_branch_drafts_and_projection_fences() {
     let mut reader_session=crate::entities_v2::session::Session::anonymous();reader_session.user_id=Some(f.reader);
     let readable=crate::entities_v2::trace::routes::get_trace_route(axum::extract::Extension(f.pool.clone()),
         axum::extract::Extension(reader_session),axum::extract::Path(b)).await.unwrap().0;
-    assert!(readable.continues_trace_id.is_none());
+    assert!(readable.trace.continues_trace_id.is_none());
     assert!(threads::view(f.reader,thread,&f.pool).is_err());
     assert_eq!(threads::list(f.reader,None,None,"",0,20,&f.pool).unwrap().1,0);
     assert_eq!(threads::list(f.owner,None,Some(b),"",0,20,&f.pool).unwrap().1,2);

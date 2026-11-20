@@ -305,6 +305,14 @@ pub struct TraceReadableView {
     pub source_assets: Vec<TraceSourceAssetReadableView>,
 }
 
+/// Only the single-trace reader response carries an audience badge.
+#[derive(Serialize)]
+pub struct TraceDetailView {
+    #[serde(flatten)]
+    pub trace: TraceReadableView,
+    pub sharing_reach: Option<super::sharing_reach::SharingReach>,
+}
+
 #[derive(QueryableByName, Debug)]
 pub(crate) struct TraceRow {
     #[diesel(sql_type = SqlUuid)]

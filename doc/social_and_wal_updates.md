@@ -14,6 +14,26 @@ Sorted by `finalized_at` descending, with a stable ID tie-breaker. `total` remai
 accurate on empty/out-of-range pages. Personal metadata is for the caller, never
 the inspected reader. The existing journal-specific endpoint is unchanged.
 
+## Sharing reach on trace detail
+
+`GET /traces/:id` adds a nullable, top-level `sharing_reach` field for display
+only. It is computed after normal read authorization. Feed and journal list
+responses do not carry it.
+
+- `small_circle`: 1–5 current eligible readers.
+- `limited`: more than 5 eligible readers, but no more than one third of the
+  author's accepted followers.
+- `null`: no badge, including authors with fewer than 20 accepted followers,
+  the author viewing their own trace, or traces shared more broadly.
+
+The calculation applies to finalized, unencrypted ordinary traces with an
+author-owned social publication. Active grants and mentions are deduplicated,
+including non-followers with access. Blocked readers and ineffective grants do
+not count. Active broad grants, applicable external links, enabled channel
+publications, and secondary live social publications suppress the badge. Only
+the category is returned, never audience counts or identities from this
+calculation. The badge is not a promise of confidentiality or a seen count.
+
 ## Plumes
 
 - `PUT /traces/:id/plume`: give a plume, no body. Requires current read access to
