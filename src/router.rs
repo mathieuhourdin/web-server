@@ -12,6 +12,7 @@ use tower_http::{
 };
 
 use crate::api_schema::{self, delete, get, patch, post, put, DocumentedRoutes};
+use crate::entities_v2::derived_context::writing_atlas;
 use crate::entities_v2::platform_infra::automation;
 use crate::entities_v2::platform_infra::platform_settings;
 use crate::entities_v2::platform_infra::writing_nudge;
@@ -961,6 +962,11 @@ pub fn create_router() -> Router {
         .api_route("/feed", "/", get(feed::get_feed_route))
         .layer(from_fn(sessions_service::auth_middleware_custom));
     let me_router = Router::new()
+        .api_route(
+            "/me",
+            "/writing_atlas",
+            get(writing_atlas::routes::get).put(writing_atlas::routes::put),
+        )
         .api_route("/me", "/conversation_events", get(conversation::events::routes::stream))
         .api_route(
             "/me",

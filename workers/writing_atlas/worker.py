@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Private JSON-lines subprocess. Receives no DB credentials and serves no HTTP."""
+
+import json
+import os
+from pathlib import Path
+import sys
+from contextlib import redirect_stdout
+
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+
+import compute
+import numpy as np
+
+
+def cluster(rows):
+    vectors = np.asarray([row["embedding"] for row in rows], dtype=np.float64)
+    similarity = compute.cosine_similarity(vectors)
+    fit = compute.fit_clusters(compute.cosine_similarity(compute.reduce_vectors(vectors)),
+                               "leaf", 5, 3)
+    corpus_words = compute.keyword_counts(row["title"] for row in rows)
+    groups = []
+    for _, members, representatives, _ in compute.members_and_representatives(fit.labels_, similarity):
+        terms = compute.keyword_counts(rows[i]["title"] for i in members)
+        groups.append({
+            "terms": compute.distinctive_terms(terms, corpus_words, len(rows)),
+            "trace_ids": [rows[i]["id"] for i in members],
+            "representative_trace_ids": [rows[i]["id"] for i in representatives],
+        })
+    return groups
+
+
+def main(model_dir):
+    model = None
+    describer = None
+    for line in sys.stdin:
+        request = json.loads(line)
+        rows = request["rows"]
+        # Reserve stdout for protocol frames even if a model library prints logs.
+        with redirect_stdout(sys.stderr):
+            if request["op"] == "embed" and 1 <= len(rows) <= 8:
+                if model is None:
+                    model, _ = compute.load_model(model_dir, device="cpu", threads=1)
+                texts = [f"{row['title']}\n\n{row['content']}".strip() for row in rows]
+                result = compute.embed(model, texts, batch_size=4, max_chunks=8).tolist()
+            elif request["op"] == "cluster" and 5 <= len(rows) <= 2000:
+                result = cluster(rows)
+            elif request["op"] == "describe" and 1 <= len(rows) <= 4:
+                if describer is None:
+                    from describe import Describer
+                    describer = Describer(model_dir)
+                result = describer.describe(rows)
+            else:
+                raise ValueError("Invalid operation or batch size")
+        print(json.dumps(result, allow_nan=False), flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main(Path(sys.argv[1]))
+    except Exception as exc:
+        # Keep trace content and worker inputs out of the logs.
+        print(f"writing atlas compute failed: {type(exc).__name__}", file=sys.stderr)
+        sys.exit(1)

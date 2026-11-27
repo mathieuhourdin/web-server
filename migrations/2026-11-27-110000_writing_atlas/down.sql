@@ -1,0 +1,11 @@
+DROP TRIGGER writing_atlas_revoke_consent ON users;
+DROP FUNCTION writing_atlas_revoke_consent();
+DROP TRIGGER writing_atlas_forget_encrypted_journal ON journals;
+DROP FUNCTION writing_atlas_forget_encrypted_journal();
+DROP TRIGGER writing_atlas_forget_ineligible_trace ON traces;
+DROP FUNCTION writing_atlas_forget_ineligible_trace();
+DROP VIEW writing_atlas_eligible_traces;
+DROP TRIGGER writing_atlas_forget_removed_embeddings ON trace_embeddings;
+DROP FUNCTION writing_atlas_forget_removed_embeddings();
+DROP TABLE trace_embeddings;
+DROP TABLE writing_atlases;

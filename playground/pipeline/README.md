@@ -83,3 +83,41 @@ DATABASE_URL=postgres://pipeline:...@127.0.0.1:54321/pipeline_prompt_variant \
 The command creates the target only if absent, then uses `pg_restore`; it never
 overwrites an existing branch. `pg_dump`, `pg_restore`, and `psql` must be on
 PATH. No private dataset is committed or copied by the tool.
+
+## Writing atlas (standalone, offline)
+
+The atlas tests semantic neighborhoods across journals without replaying the
+production pipeline or connecting to Postgres. It takes the JSON export above,
+selects nonblank finalized traces with plaintext, and embeds their title and
+body using the multilingual BGE-M3 model. Long texts are split near paragraph
+boundaries where possible and pooled into one normalized vector per trace.
+
+From the repository root, install dependencies and download the pinned public
+weights once (about 2.3 GB). Neither command takes the export as input.
+
+```sh
+atlas=playground/pipeline/generated/atlas
+python3.12 -m venv "$atlas/.venv"
+"$atlas/.venv/bin/python" -m pip install -r playground/pipeline/atlas/requirements.txt
+HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$atlas/.venv/bin/hf" download \
+  BAAI/bge-m3 config.json config_sentence_transformers.json modules.json \
+  sentence_bert_config.json 1_Pooling/config.json tokenizer.json tokenizer_config.json \
+  special_tokens_map.json sentencepiece.bpe.model pytorch_model.bin \
+  --revision 5617a9f61b028005a4858fdac845db406aefb181 --local-dir "$atlas/bge-m3-5617a9f"
+```
+
+Run offline. The default uses Metal on a Mac when available, then CUDA or CPU.
+Add `--limit 16` for a spaced sample, or `--device cpu` to force CPU.
+
+```sh
+"$atlas/.venv/bin/python" -B playground/pipeline/atlas/atlas.py /private/traces.json
+```
+
+Open `generated/atlas/full/report.html` in a browser (or `sample/report.html`
+for a limited run). The report compares HDBSCAN on the full embeddings and on
+a centered, reduced PCA space. It shows group sizes, representative traces,
+distinctive words, recurrence by month, and nearest neighbors (always in the
+original embedding space). Private `results.json`
+contains the assignments; `embeddings.npz` caches the expensive step across
+runs. Both contain derived personal data and stay in the gitignored output
+directory. Use a single runner at a time when writing to this shared cache.

@@ -1,0 +1,246 @@
+use std::{collections::HashSet, path::PathBuf, process::Stdio, time::Duration};
+
+use anyhow::{bail, ensure, Context, Result};
+use diesel::{connection::SimpleConnection, PgConnection};
+use serde::{de::DeserializeOwned, Serialize};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::{Child, ChildStdout, Command},
+    time::{timeout, timeout_at, Instant},
+};
+
+use super::{
+    model::{AtlasDescription, AtlasGroup, AtlasSnapshot, DIMENSIONS, MODEL_REVISION},
+    persist,
+};
+
+const EMBEDDING_BATCH: i64 = 8;
+
+pub struct Options {
+    pub budget: Duration,
+    pub python: PathBuf,
+    pub script: PathBuf,
+    pub model_dir: PathBuf,
+    pub enrich: bool,
+}
+
+struct ComputeWorker {
+    process: Child,
+    output: BufReader<ChildStdout>,
+}
+
+impl ComputeWorker {
+    fn start(opts: &Options) -> Result<Self> {
+        let mut process = Command::new(&opts.python)
+            .arg(&opts.script)
+            .arg(&opts.model_dir)
+            .env_clear() // In particular, do not give Python the database credentials.
+            .env("HF_HUB_OFFLINE", "1")
+            .env("HF_HUB_DISABLE_TELEMETRY", "1")
+            .env("HOME", "/tmp")
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("TOKENIZERS_PARALLELISM", "false")
+            .env("OMP_NUM_THREADS", "1")
+            .env("OPENBLAS_NUM_THREADS", "1")
+            .env("MKL_NUM_THREADS", "1")
+            .env("VECLIB_MAXIMUM_THREADS", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true)
+            .spawn()
+            .context("start the local writing atlas compute worker")?;
+        let output = BufReader::new(process.stdout.take().context("worker stdout unavailable")?);
+        Ok(Self { process, output })
+    }
+
+    async fn call<Req: Serialize, Res: DeserializeOwned>(
+        &mut self,
+        op: &str,
+        rows: &[Req],
+    ) -> Result<Res> {
+        #[derive(Serialize)]
+        struct Request<'a, T> {
+            op: &'a str,
+            rows: &'a [T],
+        }
+        let mut payload = serde_json::to_vec(&Request { op, rows })?;
+        payload.push(b'\n');
+        self.process
+            .stdin
+            .as_mut()
+            .context("worker stdin unavailable")?
+            .write_all(&payload)
+            .await
+            .context("send request to writing atlas worker")?;
+        let mut response = String::new();
+        if self.output.read_line(&mut response).await? == 0 {
+            bail!("writing atlas worker exited before responding");
+        }
+        serde_json::from_str(&response)
+            .map_err(|_| anyhow::anyhow!("invalid writing atlas worker response"))
+    }
+
+    async fn finish(mut self) {
+        // Release model resources on EOF, still kill on drop if it hangs.
+        drop(self.process.stdin.take());
+        let _ = timeout(Duration::from_secs(2), self.process.wait()).await;
+    }
+}
+
+fn worker<'a>(
+    worker: &'a mut Option<ComputeWorker>,
+    opts: &Options,
+) -> Result<&'a mut ComputeWorker> {
+    if worker.is_none() {
+        *worker = Some(ComputeWorker::start(opts)?);
+    }
+    Ok(worker.as_mut().unwrap())
+}
+
+pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
+    conn.batch_execute("SET statement_timeout = '10s'; SET lock_timeout = '3s';")?;
+    if !persist::try_claim_run(conn)? {
+        eprintln!("writing atlas: another run is active");
+        return Ok(());
+    }
+    let deadline = Instant::now() + opts.budget;
+    if opts.enrich {
+        return enrich(conn, opts, deadline).await;
+    }
+    let mut compute = None;
+    let mut embedded = 0;
+    let mut published = 0;
+
+    while Instant::now() < deadline {
+        let Some(job) = persist::next_job(conn)? else {
+            break;
+        };
+        let traces = persist::missing(conn, &job, EMBEDDING_BATCH)?;
+        if !traces.is_empty() {
+            let Ok(result) =
+                timeout_at(deadline, worker(&mut compute, opts)?.call("embed", &traces)).await
+            else {
+                break;
+            };
+            let embeddings: Vec<Vec<f32>> = result?;
+            ensure!(
+                embeddings.len() == traces.len()
+                    && embeddings.iter().all(|v| {
+                        v.len() == DIMENSIONS && v.iter().all(|number| number.is_finite())
+                    }),
+                "unexpected writing atlas embedding shape"
+            );
+            embedded += persist::save_embeddings(conn, &job, &traces, embeddings)?;
+            // Re-select the next user so a large backfill doesn't monopolize a run.
+            continue;
+        }
+
+        let inputs = persist::cluster_inputs(conn, &job)?;
+        let groups: Vec<AtlasGroup> = if inputs.len() < 5 {
+            Vec::new()
+        } else {
+            let Ok(result) = timeout_at(
+                deadline,
+                worker(&mut compute, opts)?.call("cluster", &inputs),
+            )
+            .await
+            else {
+                break;
+            };
+            result?
+        };
+        let grouped = validate_groups(&groups, &inputs)?;
+        let snapshot = AtlasSnapshot {
+            model_revision: MODEL_REVISION.into(),
+            total_trace_count: inputs.first().map_or(0, |entry| entry.total),
+            included_trace_count: inputs.len(),
+            ungrouped_trace_count: inputs.len() - grouped,
+            groups,
+        };
+        if persist::publish_snapshot(conn, &job, snapshot)? {
+            published += 1;
+        }
+    }
+    let budget_exhausted = Instant::now() >= deadline;
+    if let Some(compute) = compute {
+        if !budget_exhausted {
+            compute.finish().await;
+        }
+    }
+    eprintln!(
+        "writing atlas: embedded={embedded} published={published} budget_exhausted={budget_exhausted}"
+    );
+    Ok(())
+}
+
+async fn enrich(conn: &mut PgConnection, opts: &Options, deadline: Instant) -> Result<()> {
+    let mut compute = None;
+    let mut described = 0;
+    let mut deferred = 0;
+    for job in persist::pending_descriptions(conn)? {
+        if Instant::now() >= deadline {
+            break;
+        }
+        let inputs = persist::description_inputs(conn, &job)?;
+        if inputs.is_empty() || inputs.len() != job.representative_trace_ids.len() {
+            continue;
+        }
+        let Ok(result) = timeout_at(
+            deadline,
+            worker(&mut compute, opts)?.call("describe", &inputs),
+        )
+        .await
+        else {
+            break;
+        };
+        let description: Option<AtlasDescription> = result?;
+        let valid = description.filter(|text| {
+            (1..=100).contains(&text.title.trim().chars().count())
+                && (1..=500).contains(&text.summary.trim().chars().count())
+        });
+        if persist::save_description(conn, &job, valid.as_ref())? {
+            if valid.is_some() {
+                described += 1;
+            } else {
+                deferred += 1;
+            }
+        }
+    }
+    let budget_exhausted = Instant::now() >= deadline;
+    if let Some(compute) = compute {
+        if !budget_exhausted {
+            compute.finish().await;
+        }
+    }
+    eprintln!("writing atlas enrichment: described={described} deferred={deferred} budget_exhausted={budget_exhausted}");
+    Ok(())
+}
+
+fn validate_groups(groups: &[AtlasGroup], inputs: &[persist::ClusterInput]) -> Result<usize> {
+    let eligible: HashSet<_> = inputs.iter().map(|row| row.id).collect();
+    let mut grouped = HashSet::new();
+    for group in groups {
+        ensure!(
+            group.trace_ids.len() >= 5
+                && group
+                    .trace_ids
+                    .iter()
+                    .all(|id| { eligible.contains(id) && grouped.insert(*id) }),
+            "invalid writing atlas group membership"
+        );
+        let reps: HashSet<_> = group.representative_trace_ids.iter().collect();
+        ensure!(
+            (1..=4).contains(&reps.len())
+                && reps.len() == group.representative_trace_ids.len()
+                && reps.iter().all(|id| group.trace_ids.contains(id)),
+            "invalid writing atlas representatives"
+        );
+        ensure!(
+            group.terms.len() <= 6 && group.terms.iter().all(|term| term.chars().count() <= 64),
+            "invalid writing atlas keywords"
+        );
+    }
+    Ok(grouped.len())
+}

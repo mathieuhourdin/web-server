@@ -1,0 +1,34 @@
+# Load as a separate override only when building or running the opted-in job.
+services:
+  writing-atlas:
+    profiles: ["atlas"]
+    image: hupo-writing-atlas:local
+    build:
+      context: .
+      dockerfile: ops/writing-atlas/Dockerfile
+    cpus: "${WRITING_ATLAS_CPUS:-1.0}"
+    mem_limit: "${WRITING_ATLAS_MEMORY_LIMIT:?Set a measured writing atlas memory limit}"
+    memswap_limit: "${WRITING_ATLAS_MEMORY_LIMIT:?Set a measured writing atlas memory limit}"
+    pids_limit: 128
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    environment:
+      DATABASE_URL: "${WRITING_ATLAS_DATABASE_URL:?Set the writing atlas database URL}"
+      PGCONNECT_TIMEOUT: "5"
+      WRITING_ATLAS_BUDGET_SECONDS: "${WRITING_ATLAS_BUDGET_SECONDS:-600}"
+    volumes:
+      - type: bind
+        source: "${WRITING_ATLAS_MODEL_PATH:?Set the path to the pinned BGE-M3 model files}"
+        target: /models/bge-m3
+        read_only: true
+        bind:
+          create_host_path: false
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

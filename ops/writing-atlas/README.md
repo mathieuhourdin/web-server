@@ -1,0 +1,63 @@
+# Deploy the Writing Atlas worker
+
+1. Deploy the API and apply its migration. The worker does not run migrations.
+2. Download the exact public model revision listed in the
+   [playground instructions](../../playground/pipeline/README.md). Make the local
+   model files readable by container UID 10001. Nothing downloads at runtime.
+3. On the VM, set the job's private Compose inputs: `WRITING_ATLAS_DATABASE_URL`
+   (on the same Compose network as the database), `WRITING_ATLAS_MODEL_PATH`
+   (the absolute host model directory) and `WRITING_ATLAS_MEMORY_LIMIT`. Use an
+   offline benchmark to choose a memory limit that leaves headroom for the API
+   and Postgres. Default CPU quota is 1 vCPU; there is no GPU.
+
+Use the same Compose project and base file as the deployed API, and add the
+atlas file as an override. From the repository root (adjust the base name and
+project to match your environment):
+
+```sh
+docker compose -p mathieu -f prod-docker-compose.yml -f ops/writing-atlas/compose.yml build writing-atlas
+docker compose -p mathieu -f prod-docker-compose.yml -f ops/writing-atlas/compose.yml run --rm --no-deps -T writing-atlas
+```
+
+Run the second command manually for the pilot before adding it to cron.
+A nightly crontab example is in [ops/cron/production](../cron/production/writing-atlas.crontab.example).
+A Postgres advisory lock prevents overlap. The ten-minute compute budget
+(overridable via `WRITING_ATLAS_BUDGET_SECONDS`) stops the model job; progress
+is retained after each batch. The worker discovers opted-in accounts itself,
+rotates accounts between batches, and takes newer pending traces first within
+each account. It only re-embeds for an explicit model/recipe revision change,
+not ordinary edits to finalized writing. Very long inputs are sampled across
+their length. Clustering is capped at 2,000 traces sampled across the user's
+timeline; the saved result reports both counts. A failed or interrupted
+refresh does not replace the last good snapshot.
+
+## Optional offline titles and summaries
+
+The grouping job publishes usable groups even without a description model.
+To enrich them, download the following pinned CPU model into a separate
+readable host directory. This download is only for the public model, not for
+inference or journal uploads:
+
+```sh
+HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_IMPLICIT_TOKEN=1 hf download \
+  Qwen/Qwen3-0.6B config.json generation_config.json model.safetensors tokenizer.json tokenizer_config.json \
+  --revision c1899de289a04d12100db370d81485cdf75e47ca \
+  --local-dir /srv/hupo/models/qwen3-0.6b-c1899de
+```
+
+Set `WRITING_ATLAS_ENRICHMENT_MODEL_PATH` to that directory and add the third
+Compose file:
+
+```sh
+docker compose -p mathieu -f prod-docker-compose.yml \
+  -f ops/writing-atlas/compose.yml -f ops/writing-atlas/enrichment.compose.yml \
+  run --rm --no-deps -T writing-atlas
+```
+
+This runs the same image in `--enrich` mode. It shares the CPU/memory limits,
+time budget, and database lock with the grouping job, but never loads the
+embedding model. Run it after the grouping job (or in a later cron slot), not
+concurrently. It saves each valid description separately, considers at most
+24 groups per run, and leaves keyword labels in place if generation is
+unavailable or produces an invalid response. Benchmark its peak memory
+separately before enabling it on the shared production VM.

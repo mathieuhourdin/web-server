@@ -1,0 +1,395 @@
+use chrono::{DateTime, Utc};
+use diesel::prelude::*;
+use diesel::sql_types::{
+    Array, BigInt, Bool, Float4, Integer, Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid,
+};
+use serde::Serialize;
+use uuid::Uuid;
+
+use super::model::{
+    AtlasDescription, AtlasResponse, AtlasSnapshot, MAX_CLUSTER_TRACES, MODEL_REVISION,
+};
+use crate::entities_v2::error::{ErrorType, PpdcError};
+
+#[derive(QueryableByName)]
+struct IdRow {
+    #[diesel(sql_type = SqlUuid)]
+    id: Uuid,
+}
+
+#[derive(QueryableByName)]
+struct SnapshotRow {
+    #[diesel(sql_type = Nullable<Timestamptz>)]
+    generated_at: Option<DateTime<Utc>>,
+    #[diesel(sql_type = Nullable<Jsonb>)]
+    snapshot: Option<serde_json::Value>,
+}
+
+#[derive(QueryableByName)]
+pub(super) struct Job {
+    #[diesel(sql_type = SqlUuid)]
+    pub user_id: Uuid,
+    #[diesel(sql_type = SqlUuid)]
+    pub enrollment_id: Uuid,
+    #[diesel(sql_type = BigInt)]
+    pub revision: i64,
+}
+
+#[derive(QueryableByName, Serialize)]
+pub(super) struct TraceInput {
+    #[diesel(sql_type = SqlUuid)]
+    pub id: Uuid,
+    #[diesel(sql_type = Integer)]
+    #[serde(skip)]
+    pub version_integer: i32,
+    #[diesel(sql_type = Text)]
+    pub title: String,
+    #[diesel(sql_type = Text)]
+    pub content: String,
+}
+
+#[derive(QueryableByName, Serialize)]
+pub(super) struct ClusterInput {
+    #[diesel(sql_type = SqlUuid)]
+    pub id: Uuid,
+    #[diesel(sql_type = Text)]
+    title: String,
+    #[diesel(sql_type = Array<Float4>)]
+    embedding: Vec<f32>,
+    #[diesel(sql_type = BigInt)]
+    #[serde(skip)]
+    pub total: i64,
+}
+
+pub(super) fn read(conn: &mut PgConnection, user_id: Uuid) -> Result<AtlasResponse, PpdcError> {
+    let row = diesel::sql_query(
+        "SELECT a.generated_at, a.snapshot FROM writing_atlases a JOIN users u ON u.id = a.user_id
+         WHERE a.user_id = $1 AND u.ai_features_enabled AND u.ai_features_enabled_by_admin
+           AND u.principal_type = 'HUMAN' AND u.is_platform_user",
+    )
+    .bind::<SqlUuid, _>(user_id)
+    .get_result::<SnapshotRow>(conn)
+    .optional()?;
+    match row {
+        Some(row) => Ok(AtlasResponse {
+            enabled: true,
+            generated_at: row.generated_at,
+            atlas: row.snapshot.map(serde_json::from_value).transpose()?,
+        }),
+        None => Ok(AtlasResponse {
+            enabled: false,
+            generated_at: None,
+            atlas: None,
+        }),
+    }
+}
+
+pub(super) fn set_enabled(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    enabled: bool,
+) -> Result<AtlasResponse, PpdcError> {
+    conn.transaction(|conn| {
+        if enabled {
+            let user = diesel::sql_query(
+                "SELECT id FROM users WHERE id = $1 AND ai_features_enabled
+                 AND ai_features_enabled_by_admin AND principal_type = 'HUMAN'
+                 AND is_platform_user FOR SHARE",
+            )
+            .bind::<SqlUuid, _>(user_id)
+            .get_result::<IdRow>(conn)
+            .optional()?;
+            let Some(user) = user else {
+                return Err(PpdcError::new(
+                    403,
+                    ErrorType::ApiError,
+                    "AI features are disabled for this account".into(),
+                ));
+            };
+            diesel::sql_query(
+                "INSERT INTO writing_atlases (user_id, enrollment_id) VALUES ($1, $2)
+                 ON CONFLICT (user_id) DO NOTHING",
+            )
+            .bind::<SqlUuid, _>(user.id)
+            .bind::<SqlUuid, _>(Uuid::new_v4())
+            .execute(conn)?;
+        } else {
+            diesel::sql_query("DELETE FROM writing_atlases WHERE user_id = $1")
+                .bind::<SqlUuid, _>(user_id)
+                .execute(conn)?;
+        }
+        read(conn, user_id)
+    })
+}
+
+pub(super) fn try_claim_run(conn: &mut PgConnection) -> QueryResult<bool> {
+    #[derive(QueryableByName)]
+    struct LockRow {
+        #[diesel(sql_type = Bool)]
+        acquired: bool,
+    }
+    // Session-scoped; the dedicated connection lives exactly as long as the job.
+    diesel::sql_query("SELECT pg_try_advisory_lock(2138600462, 919) AS acquired")
+        .get_result::<LockRow>(conn)
+        .map(|row| row.acquired)
+}
+
+pub(super) fn next_job(conn: &mut PgConnection) -> QueryResult<Option<Job>> {
+    diesel::sql_query(
+        "WITH next AS (
+            SELECT a.user_id
+            FROM writing_atlases a JOIN users u ON u.id = a.user_id
+            WHERE u.ai_features_enabled AND u.ai_features_enabled_by_admin
+                AND u.principal_type = 'HUMAN' AND u.is_platform_user
+                AND (a.dirty OR EXISTS (
+                    SELECT 1 FROM writing_atlas_eligible_traces t
+                    WHERE t.user_id = a.user_id AND NOT EXISTS (
+                        SELECT 1 FROM trace_embeddings e WHERE e.trace_id = t.id AND e.model_revision = $1
+                    )
+                ))
+            ORDER BY a.last_processed_at ASC NULLS FIRST, a.user_id
+            LIMIT 1
+         )
+         UPDATE writing_atlases a SET last_processed_at = statement_timestamp()
+         FROM next WHERE a.user_id = next.user_id
+         RETURNING a.user_id, a.enrollment_id, a.revision",
+    )
+    .bind::<Text, _>(MODEL_REVISION)
+    .get_result(conn)
+    .optional()
+}
+
+pub(super) fn missing(
+    conn: &mut PgConnection,
+    job: &Job,
+    limit: i64,
+) -> QueryResult<Vec<TraceInput>> {
+    diesel::sql_query(
+        "SELECT t.id, t.version_integer, left(coalesce(t.title, ''), 512) AS title,
+            CASE WHEN char_length(t.content) <= 20000 THEN t.content ELSE
+                left(t.content, 8000) || chr(10) || chr(10)
+                || substring(t.content from char_length(t.content) / 2 - 3000 for 6000)
+                || chr(10) || chr(10) || right(t.content, 6000)
+            END AS content
+         FROM writing_atlas_eligible_traces t JOIN writing_atlases a ON a.user_id = t.user_id
+         WHERE t.user_id = $1 AND a.enrollment_id = $2 AND NOT EXISTS (
+             SELECT 1 FROM trace_embeddings e WHERE e.trace_id = t.id AND e.model_revision = $3
+         )
+         ORDER BY t.finalized_at DESC, t.id DESC LIMIT $4",
+    )
+    .bind::<SqlUuid, _>(job.user_id)
+    .bind::<SqlUuid, _>(job.enrollment_id)
+    .bind::<Text, _>(MODEL_REVISION)
+    .bind::<BigInt, _>(limit)
+    .load(conn)
+}
+
+pub(super) fn save_embeddings(
+    conn: &mut PgConnection,
+    job: &Job,
+    traces: &[TraceInput],
+    embeddings: Vec<Vec<f32>>,
+) -> QueryResult<usize> {
+    conn.transaction(|conn| {
+        // Serialize revalidation with edits, deletes, and journal encryption.
+        let ids: Vec<_> = traces.iter().map(|trace| trace.id).collect();
+        diesel::sql_query("SELECT id FROM traces WHERE id = ANY($1) ORDER BY id FOR SHARE")
+            .bind::<Array<SqlUuid>, _>(&ids)
+            .load::<IdRow>(conn)?;
+        diesel::sql_query(
+            "SELECT j.id FROM journals j WHERE j.id IN (
+                 SELECT journal_id FROM traces WHERE id = ANY($1)
+             ) ORDER BY j.id FOR SHARE",
+        )
+        .bind::<Array<SqlUuid>, _>(&ids)
+        .load::<IdRow>(conn)?;
+
+        let still_enrolled = diesel::sql_query(
+            "SELECT user_id AS id FROM writing_atlases WHERE user_id = $1
+             AND enrollment_id = $2 FOR UPDATE",
+        )
+        .bind::<SqlUuid, _>(job.user_id)
+        .bind::<SqlUuid, _>(job.enrollment_id)
+        .get_result::<IdRow>(conn)
+        .optional()?
+        .is_some();
+        if !still_enrolled {
+            return Ok(0);
+        }
+
+        let mut saved = 0;
+        for (trace, embedding) in traces.iter().zip(embeddings) {
+            saved += diesel::sql_query(
+                "INSERT INTO trace_embeddings (trace_id, user_id, source_version, model_revision, embedding)
+                 SELECT t.id, t.user_id, $4, $5, $6
+                 FROM writing_atlas_eligible_traces t JOIN writing_atlases a ON a.user_id = t.user_id
+                 WHERE t.id = $1 AND t.user_id = $2 AND a.enrollment_id = $3
+                 ON CONFLICT (trace_id) DO UPDATE SET source_version = EXCLUDED.source_version,
+                    model_revision = EXCLUDED.model_revision, embedding = EXCLUDED.embedding, embedded_at = now()
+                 WHERE trace_embeddings.model_revision <> EXCLUDED.model_revision",
+            )
+            .bind::<SqlUuid, _>(trace.id).bind::<SqlUuid, _>(job.user_id)
+            .bind::<SqlUuid, _>(job.enrollment_id).bind::<Integer, _>(trace.version_integer)
+            .bind::<Text, _>(MODEL_REVISION).bind::<Array<Float4>, _>(embedding)
+            .execute(conn)?;
+        }
+        if saved > 0 {
+            diesel::sql_query(
+                "UPDATE writing_atlases SET dirty = true WHERE user_id = $1 AND enrollment_id = $2",
+            )
+            .bind::<SqlUuid, _>(job.user_id).bind::<SqlUuid, _>(job.enrollment_id)
+            .execute(conn)?;
+        }
+        Ok(saved)
+    })
+}
+
+pub(super) fn cluster_inputs(conn: &mut PgConnection, job: &Job) -> QueryResult<Vec<ClusterInput>> {
+    // Sample across the whole date range, not just the most recent traces.
+    // Bucket the chronological IDs in SQL; ship vectors only for selected IDs.
+    diesel::sql_query(
+        "WITH candidates AS (
+            SELECT t.id, t.finalized_at,
+                row_number() OVER (ORDER BY t.finalized_at, t.id) - 1 AS position,
+                count(*) OVER () AS total
+            FROM writing_atlas_eligible_traces t JOIN trace_embeddings e ON e.trace_id = t.id
+            JOIN writing_atlases a ON a.user_id = t.user_id
+            WHERE t.user_id = $1 AND a.enrollment_id = $2 AND a.revision = $3 AND e.model_revision = $4
+         ), selected AS (
+            SELECT DISTINCT ON (position * $5 / total) id, finalized_at, total
+            FROM candidates ORDER BY position * $5 / total, position
+         )
+         SELECT s.id, left(coalesce(t.title, ''), 256) AS title, e.embedding, s.total
+         FROM selected s JOIN traces t ON t.id = s.id JOIN trace_embeddings e ON e.trace_id = s.id
+         ORDER BY s.finalized_at, s.id",
+    )
+    .bind::<SqlUuid, _>(job.user_id).bind::<SqlUuid, _>(job.enrollment_id)
+    .bind::<BigInt, _>(job.revision).bind::<Text, _>(MODEL_REVISION)
+    .bind::<BigInt, _>(MAX_CLUSTER_TRACES)
+    .load(conn)
+}
+
+pub(super) fn publish_snapshot(
+    conn: &mut PgConnection,
+    job: &Job,
+    mut snapshot: AtlasSnapshot,
+) -> anyhow::Result<bool> {
+    conn.transaction(|conn| {
+        let previous = diesel::sql_query(
+            "SELECT generated_at, snapshot FROM writing_atlases
+             WHERE user_id = $1 AND enrollment_id = $2 AND revision = $3 FOR UPDATE",
+        )
+        .bind::<SqlUuid, _>(job.user_id)
+        .bind::<SqlUuid, _>(job.enrollment_id)
+        .bind::<BigInt, _>(job.revision)
+        .get_result::<SnapshotRow>(conn)
+        .optional()?;
+        let Some(previous) = previous else {
+            return Ok(false);
+        };
+        if let Some(previous) = previous.snapshot {
+            snapshot.reuse_descriptions(serde_json::from_value(previous)?);
+        }
+        diesel::sql_query(
+            "UPDATE writing_atlases
+         SET snapshot = $4, generated_at = now(), dirty = false
+         WHERE user_id = $1 AND enrollment_id = $2 AND revision = $3",
+        )
+        .bind::<SqlUuid, _>(job.user_id)
+        .bind::<SqlUuid, _>(job.enrollment_id)
+        .bind::<BigInt, _>(job.revision)
+        .bind::<Jsonb, _>(serde_json::to_value(snapshot)?)
+        .execute(conn)?;
+        Ok(true)
+    })
+}
+
+#[derive(QueryableByName)]
+pub(super) struct DescriptionJob {
+    #[diesel(sql_type = SqlUuid)]
+    user_id: Uuid,
+    #[diesel(sql_type = SqlUuid)]
+    enrollment_id: Uuid,
+    #[diesel(sql_type = BigInt)]
+    revision: i64,
+    #[diesel(sql_type = Timestamptz)]
+    generated_at: DateTime<Utc>,
+    #[diesel(sql_type = BigInt)]
+    group_index: i64,
+    #[diesel(sql_type = Array<SqlUuid>)]
+    pub representative_trace_ids: Vec<Uuid>,
+}
+
+#[derive(QueryableByName, Serialize)]
+pub(super) struct DescriptionInput {
+    #[diesel(sql_type = Text)]
+    title: String,
+    #[diesel(sql_type = Text)]
+    excerpt: String,
+}
+
+pub(super) fn pending_descriptions(conn: &mut PgConnection) -> QueryResult<Vec<DescriptionJob>> {
+    diesel::sql_query(
+        "SELECT a.user_id, a.enrollment_id, a.revision, a.generated_at,
+            g.ordinality - 1 AS group_index, ARRAY(
+                SELECT value::uuid FROM jsonb_array_elements_text(g.value->'representative_trace_ids')
+            ) AS representative_trace_ids
+         FROM writing_atlases a JOIN users u ON u.id = a.user_id
+         CROSS JOIN LATERAL jsonb_array_elements(a.snapshot->'groups') WITH ORDINALITY AS g
+         WHERE a.generated_at IS NOT NULL AND u.ai_features_enabled AND u.ai_features_enabled_by_admin
+            AND u.principal_type = 'HUMAN' AND u.is_platform_user
+            AND (g.value->>'title' IS NULL OR g.value->>'summary' IS NULL)
+            AND coalesce((g.value->>'description_retry_after')::timestamptz, '-infinity') <= now()
+         ORDER BY g.ordinality, a.generated_at, a.user_id LIMIT 24",
+    ).load(conn)
+}
+
+pub(super) fn description_inputs(
+    conn: &mut PgConnection,
+    job: &DescriptionJob,
+) -> QueryResult<Vec<DescriptionInput>> {
+    diesel::sql_query(
+        "SELECT left(coalesce(t.title, ''), 256) AS title,
+            CASE WHEN char_length(t.content) > 1400 THEN
+                left(t.content, 900) || chr(10) || '[…]' || chr(10) || right(t.content, 480)
+            ELSE t.content END AS excerpt
+         FROM writing_atlas_eligible_traces t JOIN writing_atlases a ON a.user_id = t.user_id
+         WHERE a.user_id = $1 AND a.enrollment_id = $2 AND a.revision = $3
+           AND a.generated_at = $4 AND t.id = ANY($5)
+         ORDER BY t.finalized_at, t.id",
+    )
+    .bind::<SqlUuid, _>(job.user_id)
+    .bind::<SqlUuid, _>(job.enrollment_id)
+    .bind::<BigInt, _>(job.revision)
+    .bind::<Timestamptz, _>(job.generated_at)
+    .bind::<Array<SqlUuid>, _>(&job.representative_trace_ids)
+    .load(conn)
+}
+
+pub(super) fn save_description(
+    conn: &mut PgConnection,
+    job: &DescriptionJob,
+    description: Option<&AtlasDescription>,
+) -> anyhow::Result<bool> {
+    // Don't restore old text after an archive, opt-out or replacement snapshot.
+    let update = match description {
+        Some(description) => serde_json::to_value(description)?,
+        None => {
+            serde_json::json!({"description_retry_after": Utc::now() + chrono::Duration::days(7)})
+        }
+    };
+    let updated = diesel::sql_query(
+        "UPDATE writing_atlases
+         SET snapshot = jsonb_set(snapshot, $5, (snapshot #> $5) || $6, false)
+         WHERE user_id = $1 AND enrollment_id = $2 AND revision = $3 AND generated_at = $4
+           AND (snapshot #> $5) IS NOT NULL",
+    )
+    .bind::<SqlUuid, _>(job.user_id)
+    .bind::<SqlUuid, _>(job.enrollment_id)
+    .bind::<BigInt, _>(job.revision)
+    .bind::<Timestamptz, _>(job.generated_at)
+    .bind::<Array<Text>, _>(vec!["groups".to_owned(), job.group_index.to_string()])
+    .bind::<Jsonb, _>(update)
+    .execute(conn)?;
+    Ok(updated != 0)
+}

@@ -1,0 +1,11 @@
+# Optional third Compose file. Runs the same image in enrichment-only mode.
+services:
+  writing-atlas:
+    command: ["--enrich"]
+    volumes:
+      - type: bind
+        source: "${WRITING_ATLAS_ENRICHMENT_MODEL_PATH:?Set the pinned model directory for atlas titles and summaries}"
+        target: /models/atlas-summary
+        read_only: true
+        bind:
+          create_host_path: false
