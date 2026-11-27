@@ -31,6 +31,27 @@ their length. Clustering is capped at 2,000 traces sampled across the user's
 timeline; the saved result reports both counts. A failed or interrupted
 refresh does not replace the last good snapshot.
 
+## Production pilot helpers
+
+`cloudbuild.yml` builds versioned API and atlas images. Submit a clean archive
+of the intended release commit containing `Cargo.toml`, `Cargo.lock`,
+`Dockerfile.prod`, `src/`, `migrations/`, `doc/`, `public/`,
+`ops/writing-atlas/` and `workers/writing_atlas/`. Never upload the working
+tree with journal exports or local configuration.
+
+On the VM, the pilot directory contains the two Compose files and helper
+scripts. `fetch-models.sh` downloads and verifies the public weights.
+Pull the versioned worker image and tag it `hupo-writing-atlas:local` for the
+Compose file. The `smoke-pilot.sh embed` and `smoke-pilot.sh describe` commands
+use synthetic input, no network and no database, and report peak memory.
+
+`deploy-api-pilot.sh <versioned-tag>` replaces only the API container and
+keeps the preceding image as a local rollback. After the user opts in,
+`run-pilot.sh group` runs a bounded grouping pass and `run-pilot.sh enrich`
+processes pending descriptions. Each helper uses the existing Compose network;
+the DB connection string is inherited from the API without writing a second
+copy to disk. These commands do not install cron entries.
+
 ## Optional offline titles and summaries
 
 The grouping job publishes usable groups even without a description model.
