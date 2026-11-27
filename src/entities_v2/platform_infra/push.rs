@@ -922,6 +922,29 @@ pub(crate) async fn trace_mention_notification(
     Ok(Some(notification))
 }
 
+pub(crate) async fn trace_reshare_granted_notification(
+    trace: &Trace,
+    author: &User,
+    pool: &DbPool,
+) -> PushNotification {
+    let mut data = HashMap::from([
+        ("event_type".into(), "trace_mention".into()),
+        ("mention_action".into(), "reshare_granted".into()),
+        ("trace_id".into(), trace.id.to_string()),
+        ("author_user_id".into(), author.id.to_string()),
+        ("author_display_name".into(), author.display_name()),
+    ]);
+    if let Some(avatar_url) = sender_avatar_url(author, pool).await {
+        data.insert("author_avatar_url".into(), avatar_url);
+    }
+    PushNotification {
+        title: author.display_name(),
+        body: "vous autorise à repartager une trace où vous êtes mentionné".into(),
+        data,
+        thread_id: Some(author.id.to_string()),
+    }
+}
+
 pub(crate) async fn trace_complement_created_notification(
     parent_trace: &Trace,
     complement_trace: &Trace,

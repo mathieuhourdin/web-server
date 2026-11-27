@@ -478,7 +478,7 @@ impl Trace {
         }
         let mut conn = pool.get()?;
 
-        let updated = conn.transaction::<bool, PpdcError, _>(|conn| {
+        let updated = conn.transaction::<Option<Vec<uuid::Uuid>>, PpdcError, _>(|conn| {
             // Same conversation-before-message/trace lock order as chat writes.
             crate::entities_v2::social::conversation::trace_sources::lock_sources(self.source_message_ids.as_deref(),conn)?;
             // Check ownership again inside the write transaction. A revoked or
@@ -504,6 +504,20 @@ impl Trace {
             crate::entities_v2::platform_infra::writing_template::validate_trace_template(
                 Some(self.id), self.writing_template_id, self.trace_type.to_db(), conn,
             )?;
+            let previous_reshare_ids = if self.trace_type == TraceType::UserTrace
+                && self.status == TraceStatus::Finalized && !self.is_encrypted
+            {
+                let (kind, status, encrypted) = TraceMention::lock_trace_for_reshare(self.id, conn)?;
+                if kind != "USER_TRACE" || status != "FINALIZED" || encrypted {
+                    Some(Vec::new())
+                } else if mentions.is_some() {
+                    Some(TraceMention::active_reshare_ids_with_conn(self.id, conn)?)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let rows_affected = if let Some(expected_version_integer) = expected_version_integer {
                 diesel::sql_query(
                     "WITH updated AS (
@@ -629,7 +643,7 @@ impl Trace {
             };
 
             if rows_affected == 0 {
-                return Ok(false);
+                return Ok(None);
             }
             crate::entities_v2::social::conversation::trace_sources::replace(self.id,self.user_id,self.source_message_ids.as_deref(),conn)?;
 
@@ -649,10 +663,15 @@ impl Trace {
             if let Some(journal_id) = self.journal_id {
                 recalculate_journal_last_trace_at(conn, journal_id)?;
             }
-            Ok(true)
+            let recipients = match previous_reshare_ids {
+                Some(previous) => TraceMention::record_new_reshare_recipients(self.id, &previous, conn)?,
+                None => Vec::new(),
+            };
+            Ok(Some(recipients))
         })?;
+        drop(conn);
 
-        if !updated {
+        let Some(reshare_recipients) = updated else {
             let current_version_integer = {
                 let mut conn = pool.get()?;
                 diesel::sql_query(
@@ -675,7 +694,8 @@ impl Trace {
                 "expected_version_integer": expected_version_integer,
                 "current_version_integer": current_version_integer,
             })));
-        }
+        };
+        crate::entities_v2::notification::spawn_trace_reshare_granted(self.id, reshare_recipients, pool.clone());
 
         if self.status != TraceStatus::Draft {
             TraceSearchDocument::refresh_for_trace(self.id, pool)?;

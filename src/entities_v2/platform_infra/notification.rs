@@ -761,6 +761,96 @@ pub fn spawn_trace_mention_push_notification(post: Post, recipient_ids: Vec<Uuid
     });
 }
 
+/// Best-effort dispatch after the trace/mention transaction committed. The
+/// permission is rechecked because the author may have revoked it since then.
+pub(crate) fn spawn_trace_reshare_granted(trace_id: Uuid, recipient_ids: Vec<Uuid>, pool: DbPool) {
+    if recipient_ids.is_empty() {
+        return;
+    }
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    runtime.spawn(async move {
+        if let Err(err) = dispatch_trace_reshare_granted(trace_id, &recipient_ids, &pool).await {
+            warn!(target: "notification", %trace_id, error = %err.message, "trace_reshare_granted_dispatch_failed");
+        }
+    });
+}
+
+async fn dispatch_trace_reshare_granted(
+    trace_id: Uuid,
+    recipient_ids: &[Uuid],
+    pool: &DbPool,
+) -> Result<(), PpdcError> {
+    let trace = Trace::find_full_trace(trace_id, pool)?;
+    let author = User::find(&trace.user_id, pool)?;
+    let mut notification = None;
+    let mut email_ids = Vec::new();
+    for recipient in User::find_many(recipient_ids, pool)? {
+        if recipient.id == author.id
+            || recipient.principal_type != UserPrincipalType::Human
+            || super::automation::demo_owner(recipient.id, pool)?.is_some()
+        {
+            continue;
+        }
+        if notification.is_none() {
+            notification =
+                Some(push::trace_reshare_granted_notification(&trace, &author, pool).await);
+        }
+        let Some(push_notification) = &notification else {
+            continue;
+        };
+        if !Trace::find_full_trace(trace_id, pool)?.user_can_publish(recipient.id, pool)? {
+            continue;
+        }
+        let pushed = match push::send_to_mobile_user(recipient.id, push_notification.clone(), pool)
+            .await
+        {
+            Ok(result) => result.any_sent(),
+            Err(err) => {
+                warn!(target: "notification", %trace_id, recipient_user_id = %recipient.id, error = %err.message, "trace_reshare_granted_push_failed");
+                false
+            }
+        };
+        if pushed
+            || recipient.email.trim().is_empty()
+            || !recipient.allows_instant_shared_journal_activity_email()
+        {
+            continue;
+        }
+        // Recheck if push delivery took a while. The email contains no excerpt
+        // or title, and opening its link requires normal trace authorization.
+        if !Trace::find_full_trace(trace_id, pool)?.user_can_publish(recipient.id, pool)? {
+            continue;
+        }
+        let template = mailer::trace_reshare_granted_email(&author.display_name(), trace_id);
+        match NewOutboundEmail::new(
+            Some(recipient.id),
+            "TRACE_RESHARE_GRANTED".into(),
+            Some("TRACE".into()),
+            Some(trace_id),
+            recipient.email,
+            environment::get_resend_from_email(),
+            template.subject,
+            template.text_body,
+            template.html_body,
+            OutboundEmailProvider::Resend,
+            Some(Utc::now().naive_utc()),
+        )
+        .create(pool)
+        {
+            Ok(email) => email_ids.push(email.id),
+            Err(err) => {
+                warn!(target: "mailer", %trace_id, recipient_user_id = %recipient.id, error = %err.message, "trace_reshare_granted_email_enqueue_failed")
+            }
+        }
+    }
+    if !email_ids.is_empty() {
+        let _ = mailer::process_pending_emails(email_ids, pool).await;
+    }
+    Ok(())
+}
+
 /// Notifies the original trace owner when someone they actively mentioned adds a complement.
 /// Parent owners can also create complements themselves, but those deliberately produce no
 /// self-notification.

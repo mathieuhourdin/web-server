@@ -293,6 +293,27 @@ pub fn trace_mention_email(
     })
 }
 
+pub(crate) fn trace_reshare_granted_email(
+    author_name: &str,
+    trace_id: uuid::Uuid,
+) -> EmailTemplate {
+    let trace_url = trace_url(trace_id);
+    let subject = format!("{author_name} vous autorise à repartager une trace");
+    let invitation = "Vous pouvez maintenant repartager une trace où vous êtes mentionné.";
+    let html_body = format!(
+        "<p><strong>{}</strong> vous a donné le droit de repartager cette trace.</p>\n<p>{invitation}</p>\n<p><a href=\"{}\">Voir la trace</a></p>",
+        escape_html(author_name),
+        escape_html(&trace_url),
+    );
+    append_contact_preferences_footer(EmailTemplate {
+        text_body: Some(format!(
+            "{subject}.\n\n{invitation}\n\nVoir la trace : {trace_url}"
+        )),
+        html_body: Some(html_body),
+        subject,
+    })
+}
+
 pub fn shared_journal_weekly_digest_email(
     recipient_display_name: &str,
     period_label: &str,

@@ -14,7 +14,7 @@ use crate::entities_v2::{
     user::{User, UserPrincipalType},
     user_block::UserBlock,
 };
-use crate::schema::trace_mentions;
+use crate::schema::{trace_mentions, traces};
 
 const MAX_MENTIONS_PER_TRACE: usize = 20;
 
@@ -233,10 +233,69 @@ impl TraceMention {
         pool: &DbPool,
     ) -> Result<(), PpdcError> {
         let mut conn = pool.get()?;
-        conn.transaction::<(), diesel::result::Error, _>(|conn| {
-            Self::replace_active_inputs_with_conn(trace_id, mentions, conn)
+        let recipients = conn.transaction::<_, diesel::result::Error, _>(|conn| {
+            // This is also used when creating a finalized trace with mentions.
+            let (kind, status, encrypted) = Self::lock_trace_for_reshare(trace_id, conn)?;
+            let eligible = kind == "USER_TRACE" && status == "FINALIZED" && !encrypted;
+            let previous = if eligible {
+                Self::active_reshare_ids_with_conn(trace_id, conn)?
+            } else {
+                Vec::new()
+            };
+            Self::replace_active_inputs_with_conn(trace_id, mentions, conn)?;
+            if eligible {
+                Self::record_new_reshare_recipients(trace_id, &previous, conn)
+            } else {
+                Ok(Vec::new())
+            }
         })?;
+        drop(conn);
+        crate::entities_v2::notification::spawn_trace_reshare_granted(
+            trace_id,
+            recipients,
+            pool.clone(),
+        );
         Ok(())
+    }
+
+    /// Serialize the baseline read with versioned trace edits (including
+    /// automatic finalization), so only one committed edit sees a new grant.
+    pub(crate) fn lock_trace_for_reshare(
+        trace_id: Uuid,
+        conn: &mut PgConnection,
+    ) -> QueryResult<(String, String, bool)> {
+        traces::table
+            .find(trace_id)
+            .select((traces::trace_type, traces::status, traces::is_encrypted))
+            .for_update()
+            .first(conn)
+    }
+
+    pub(crate) fn active_reshare_ids_with_conn(
+        trace_id: Uuid,
+        conn: &mut PgConnection,
+    ) -> QueryResult<Vec<Uuid>> {
+        trace_mentions::table
+            .filter(trace_mentions::trace_id.eq(trace_id))
+            .filter(trace_mentions::removed_at.is_null())
+            .filter(trace_mentions::allows_reshare.eq(true))
+            .select(trace_mentions::mentioned_user_id)
+            .load(conn)
+    }
+
+    pub(crate) fn record_new_reshare_recipients(
+        trace_id: Uuid,
+        previous_ids: &[Uuid],
+        conn: &mut PgConnection,
+    ) -> QueryResult<Vec<Uuid>> {
+        let recipients = Self::active_reshare_ids_with_conn(trace_id, conn)?
+            .into_iter()
+            .filter(|id| !previous_ids.contains(id))
+            .collect::<Vec<_>>();
+        // The grant notice also tells a newly mentioned reader about the
+        // trace; don't send them a second generic mention notice.
+        Self::mark_notified_with_conn(trace_id, &recipients, conn)?;
+        Ok(recipients)
     }
 
     pub fn active_mention_exists(
@@ -438,6 +497,21 @@ impl TraceMention {
             return Ok(());
         }
         let mut conn = pool.get()?;
+        Ok(Self::mark_notified_with_conn(
+            trace_id,
+            mentioned_user_ids,
+            &mut conn,
+        )?)
+    }
+
+    fn mark_notified_with_conn(
+        trace_id: Uuid,
+        mentioned_user_ids: &[Uuid],
+        conn: &mut PgConnection,
+    ) -> QueryResult<()> {
+        if mentioned_user_ids.is_empty() {
+            return Ok(());
+        }
         diesel::update(
             trace_mentions::table
                 .filter(trace_mentions::trace_id.eq(trace_id))
@@ -449,7 +523,7 @@ impl TraceMention {
             trace_mentions::notified_at.eq(diesel::dsl::now.nullable()),
             trace_mentions::updated_at.eq(diesel::dsl::now),
         ))
-        .execute(&mut conn)?;
+        .execute(conn)?;
         Ok(())
     }
 }
@@ -464,4 +538,89 @@ fn invalid_mention_target(user_id: Uuid) -> PpdcError {
         "code": "invalid_trace_mention_target",
         "user_id": user_id,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entities_v2::trace::{Trace, TraceStatus};
+    use diesel::{connection::SimpleConnection, r2d2::ConnectionManager};
+    use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
+
+    #[test]
+    #[ignore = "requires a disposable PostgreSQL reshare_notification_test database"]
+    fn reshare_grant_is_claimed_only_when_effective() {
+        let url = std::env::var("RESHARE_NOTIFICATION_TEST_DATABASE_URL").unwrap();
+        assert_eq!(
+            url::Url::parse(&url).unwrap().path(),
+            "/reshare_notification_test"
+        );
+        let pool = DbPool::builder()
+            .max_size(4)
+            .build(ConnectionManager::new(url))
+            .unwrap();
+        const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
+        pool.get()
+            .unwrap()
+            .run_pending_migrations(MIGRATIONS)
+            .unwrap();
+        let (author, reader, journal, trace) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        pool.get().unwrap().batch_execute(&format!(r#"
+            INSERT INTO users(id,email,first_name,last_name,handle,password,is_platform_user)
+            SELECT id,id||'@test.invalid','Synthetic','Reader',id::text,'unused',TRUE
+            FROM unnest(ARRAY['{author}'::uuid,'{reader}'::uuid]) ids(id);
+            INSERT INTO relationships(requester_user_id,target_user_id,relationship_type,status,accepted_at)
+            VALUES('{reader}','{author}','FOLLOW','ACCEPTED',NOW());
+            INSERT INTO journals(id,user_id,title,subtitle,content,journal_type,status)
+            VALUES('{journal}','{author}','Synthetic','','','USER_JOURNAL','ACTIVE');
+            INSERT INTO traces(id,user_id,journal_id,title,subtitle,content,trace_type,status)
+            VALUES('{trace}','{author}','{journal}','Synthetic','','Synthetic','USER_TRACE','DRAFT');
+        "#)).unwrap();
+        let permission = |allows_reshare| {
+            [TraceMentionInput {
+                user_id: reader,
+                allows_reshare,
+            }]
+        };
+        let edit = |trace: Trace, allows_reshare| {
+            let version = trace.version_integer;
+            trace.update_with_mention_inputs_and_expected_version(
+                version,
+                &permission(allows_reshare),
+                &pool,
+            )
+        };
+        let unnotified =
+            || TraceMention::find_unnotified_active_user_ids_for_trace(trace, &pool).unwrap();
+        let draft = edit(Trace::find_full_trace(trace, &pool).unwrap(), true).unwrap();
+        assert!(!draft.user_can_publish(reader, &pool).unwrap());
+        assert_eq!(unnotified(), vec![reader]);
+
+        let finalized = draft.set_status(TraceStatus::Finalized, &pool).unwrap();
+        assert!(finalized.user_can_publish(reader, &pool).unwrap());
+        assert!(
+            unnotified().is_empty(),
+            "the permission notice replaces the mention notice"
+        );
+        assert!(TraceMention::record_new_reshare_recipients(
+            trace,
+            &[reader],
+            &mut pool.get().unwrap()
+        )
+        .unwrap()
+        .is_empty());
+
+        let revoked = edit(finalized.clone(), false).unwrap();
+        assert!(!revoked.user_can_publish(reader, &pool).unwrap());
+        assert_eq!(edit(finalized, true).err().unwrap().status_code, 409);
+        assert!(edit(revoked, true)
+            .unwrap()
+            .user_can_publish(reader, &pool)
+            .unwrap());
+    }
 }

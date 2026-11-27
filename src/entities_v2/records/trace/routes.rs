@@ -387,7 +387,7 @@ pub struct CreateFinalizedJournalTraceDto {
     #[serde(default)]
     pub document_attachments: Vec<CreateFinalizedTraceDocumentAttachmentDto>,
     #[serde(default)]
-    pub mentioned_user_ids: Vec<Uuid>,
+    pub mentioned_user_ids: Option<Vec<Uuid>>,
     pub mentions: Option<Vec<TraceMentionInput>>,
 }
 
@@ -603,6 +603,7 @@ async fn finalize_trace_transition(
     session_id: Option<Uuid>,
     auto_finalized: bool,
     expected_version_integer: Option<i32>,
+    mention_update: Option<&MentionUpdate>,
 ) -> Result<Trace, PpdcError> {
     let timeout_at_before = trace.timeout_at;
 
@@ -619,7 +620,12 @@ async fn finalize_trace_transition(
         } else {
             None
         };
-        trace.update_from_device(Some(expected_version_integer), None, None, device_id, pool)?
+        match mention_update {
+            Some(mentions) => {
+                update_trace_with_mentions(trace, expected_version_integer, mentions, device_id, pool)?
+            }
+            None => trace.update_from_device(Some(expected_version_integer), None, None, device_id, pool)?,
+        }
     } else {
         trace.update(pool)?
     };
@@ -660,7 +666,7 @@ async fn finalize_expired_trace_if_needed(
     session_id: Option<Uuid>,
 ) -> Result<Trace, PpdcError> {
     if is_trace_timeout_expired(&trace) {
-        finalize_trace_transition(trace, pool, session_id, true, None).await
+        finalize_trace_transition(trace, pool, session_id, true, None, None).await
     } else {
         Ok(trace)
     }
@@ -673,7 +679,7 @@ pub(crate) async fn finalize_expired_drafts_for_user(
 ) -> Result<(), PpdcError> {
     let expired_drafts = Trace::get_expired_drafts_for_user(user_id, pool)?;
     for trace in expired_drafts {
-        let _ = finalize_trace_transition(trace, pool, session_id, true, None).await?;
+        let _ = finalize_trace_transition(trace, pool, session_id, true, None, None).await?;
     }
     Ok(())
 }
@@ -1247,7 +1253,7 @@ pub async fn post_finalized_journal_trace_route(
     new_trace.start_writing_at = Some(Utc::now().naive_utc());
 
     let mention_update = resolve_mention_update(
-        Some(payload.mentioned_user_ids.clone()),
+        payload.mentioned_user_ids,
         payload.mentions.clone(),
     )?;
     let mention_update = match mention_update {
@@ -1532,6 +1538,7 @@ pub async fn put_trace_route(
                             Some(session.id),
                             false,
                             Some(expected_version_integer),
+                            mention_update.as_ref(),
                         )
                         .await?;
                         return Ok(Json(trace));

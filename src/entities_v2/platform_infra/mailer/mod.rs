@@ -4,7 +4,7 @@ mod outbound_email;
 mod routes;
 mod templates;
 
-pub(crate) use templates::trace_url;
+pub(crate) use templates::{trace_reshare_granted_email, trace_url};
 
 pub use client::{send_email, SendEmailRequest, SentEmail};
 pub use digest::{

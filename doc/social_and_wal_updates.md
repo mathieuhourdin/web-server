@@ -34,6 +34,25 @@ publications, and secondary live social publications suppress the badge. Only
 the category is returned, never audience counts or identities from this
 calculation. The badge is not a promise of confidentiality or a seen count.
 
+## Reshare permission notifications
+
+When an active mention gains `allows_reshare` on finalized, unencrypted
+ordinary writing, that reader is notified, even if the author has not
+published the trace to their own audience. A grant on a draft takes effect
+at finalization. Saving an already-active grant or revoking it sends no
+notice; a later regrant can send a new notice. If a new mention includes
+reshare permission, the grant notice replaces the ordinary mention notice.
+This is a targeted permission-change notice, separate from a post's
+publication notifications.
+
+The mobile push uses `event_type: "trace_mention"`, `mention_action:
+"reshare_granted"`, `trace_id`, `author_user_id`, `author_display_name`
+and optional `author_avatar_url`. Tap routing is the same as for a mention.
+Clients use `mention_action` to display the grant-specific copy. If no
+mobile push succeeds, the server falls back to email for readers who
+allow instant shared-journal emails. Neither payload includes the trace
+title or an excerpt.
+
 ## Plumes
 
 - `PUT /traces/:id/plume`: give a plume, no body. Requires current read access to
