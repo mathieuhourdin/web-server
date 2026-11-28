@@ -136,6 +136,52 @@ struct Destination {
     #[diesel(sql_type=Bool)]
     channel: bool,
 }
+#[derive(QueryableByName)]
+struct Flag {
+    #[diesel(sql_type = Bool)]
+    value: bool,
+}
+
+pub(super) fn is_first_dispatch_for_post(post: &Post, pool: &DbPool) -> Result<bool, PpdcError> {
+    let Some(event_id) = post.last_distribution_event_id else {
+        return Ok(false);
+    };
+    // The display date can be backdated or future-dated. Compare server creation order.
+    Ok(diesel::sql_query(
+        "SELECT COALESCE($2 = (SELECT id FROM post_distribution_events
+         WHERE post_id = $1 ORDER BY created_at, id LIMIT 1), false) AS value",
+    )
+    .bind::<SqlUuid, _>(post.id)
+    .bind::<SqlUuid, _>(event_id)
+    .get_result::<Flag>(&mut pool.get()?)?
+    .value)
+}
+
+pub(crate) fn can_notify_trace_reshare_author(
+    post_id: Uuid,
+    trace_id: Uuid,
+    actor_id: Uuid,
+    author_id: Uuid,
+    pool: &DbPool,
+) -> Result<bool, PpdcError> {
+    // The author doesn't need a grant on the reshare. They do need the post to
+    // still be an authorized, unblocked reshare of their finalized trace.
+    Ok(diesel::sql_query(
+        "SELECT EXISTS (
+            SELECT 1 FROM posts p JOIN traces t ON t.id = p.source_trace_id
+            WHERE p.id = $1 AND t.id = $2 AND p.user_id = $3 AND t.user_id = $4
+              AND p.user_id <> t.user_id AND t.trace_type = 'USER_TRACE'
+              AND trace_publication_eligible(p.id, t.user_id)
+              AND automation_same_sandbox(p.user_id, t.user_id)
+        ) AS value",
+    )
+    .bind::<SqlUuid, _>(post_id)
+    .bind::<SqlUuid, _>(trace_id)
+    .bind::<SqlUuid, _>(actor_id)
+    .bind::<SqlUuid, _>(author_id)
+    .get_result::<Flag>(&mut pool.get()?)?
+    .value)
+}
 
 pub fn find(id: Uuid, pool: &DbPool) -> Result<PostDistributionEvent, PpdcError> {
     Ok(

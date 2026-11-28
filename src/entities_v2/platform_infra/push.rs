@@ -945,6 +945,31 @@ pub(crate) async fn trace_reshare_granted_notification(
     }
 }
 
+pub(crate) async fn trace_reshared_notification(
+    trace_id: Uuid,
+    post_id: Uuid,
+    actor: &User,
+    pool: &DbPool,
+) -> PushNotification {
+    let display_name = actor.display_name();
+    let mut data = HashMap::from([
+        ("event_type".into(), "trace_reshared".into()),
+        ("trace_id".into(), trace_id.to_string()),
+        ("post_id".into(), post_id.to_string()),
+        ("actor_user_id".into(), actor.id.to_string()),
+        ("actor_display_name".into(), display_name.clone()),
+    ]);
+    if let Some(avatar_url) = sender_avatar_url(actor, pool).await {
+        data.insert("actor_avatar_url".into(), avatar_url);
+    }
+    PushNotification {
+        title: display_name,
+        body: "a repartagé votre trace".into(),
+        data,
+        thread_id: Some(trace_id.to_string()),
+    }
+}
+
 pub(crate) async fn trace_complement_created_notification(
     parent_trace: &Trace,
     complement_trace: &Trace,

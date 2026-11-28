@@ -16,7 +16,7 @@ use crate::entities_v2::{
     post_grant::PostGrant,
     session::Session,
     source_projection::SourceProjection,
-    trace::Trace,
+    trace::{Trace, TraceType},
     trace_attachment::TraceAttachment,
     trace_mention::TraceMention,
     user::{User, UserPrincipalType},
@@ -231,12 +231,36 @@ pub(crate) fn dispatch_post_published_notifications(post: &Post, pool: &DbPool) 
 }
 
 pub(crate) fn dispatch_claimed_distribution_notifications(post: &Post, pool: &DbPool) {
-    if post.notification_mode == super::notifications::PostNotificationMode::None {
-        return;
-    }
     let trace = post
         .source_trace_id
         .and_then(|id| Trace::find_full_trace(id, pool).ok());
+    let mut reshare_author = None;
+    if let Some(trace) = trace
+        .as_ref()
+        .filter(|trace| trace.trace_type == TraceType::UserTrace && trace.user_id != post.user_id)
+    {
+        match super::distribution_event::is_first_dispatch_for_post(post, pool) {
+            Ok(true) => {
+                reshare_author = Some(trace.user_id);
+                notification::spawn_trace_reshared_push(
+                    post.id,
+                    trace.id,
+                    post.user_id,
+                    trace.user_id,
+                    pool.clone(),
+                );
+            }
+            Ok(false) => {}
+            Err(err) => tracing::warn!(
+                target: "notification", post_id = %post.id, error = %err.message,
+                "trace_reshare_first_event_lookup_failed"
+            ),
+        }
+    }
+    // The publisher's selection controls the reshare audience, not the author's alert.
+    if post.notification_mode == super::notifications::PostNotificationMode::None {
+        return;
+    }
     // Mentions belong to authored content, not each subsequent publication.
     let mentioned_user_ids = post
         .source_trace_id
@@ -247,9 +271,11 @@ pub(crate) fn dispatch_claimed_distribution_notifications(post: &Post, pool: &Db
         })
         .and_then(|trace_id| TraceMention::find_active_user_ids_for_trace(trace_id, pool).ok())
         .unwrap_or_default();
+    let mut audience_exclusions = mentioned_user_ids.clone();
+    audience_exclusions.extend(reshare_author);
     notification::spawn_post_published_push_notification(
         post.clone(),
-        mentioned_user_ids.clone(),
+        audience_exclusions,
         pool.clone(),
     );
     if trace

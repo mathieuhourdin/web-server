@@ -851,6 +851,48 @@ async fn dispatch_trace_reshare_granted(
     Ok(())
 }
 
+pub(crate) fn spawn_trace_reshared_push(
+    post_id: Uuid,
+    trace_id: Uuid,
+    actor_id: Uuid,
+    author_id: Uuid,
+    pool: DbPool,
+) {
+    tokio::spawn(async move {
+        let result = async {
+            let author = User::find(&author_id, &pool)?;
+            let actor = User::find(&actor_id, &pool)?;
+            if author.principal_type != UserPrincipalType::Human
+                || actor.principal_type != UserPrincipalType::Human
+                || super::automation::demo_owner(author_id, &pool)?.is_some()
+            {
+                return Ok::<_, PpdcError>(None);
+            }
+            let notification =
+                push::trace_reshared_notification(trace_id, post_id, &actor, &pool).await;
+            if !crate::entities_v2::post::distribution_event::can_notify_trace_reshare_author(
+                post_id, trace_id, actor_id, author_id, &pool,
+            )? {
+                return Ok(None);
+            }
+            push::send_to_mobile_user(author_id, notification, &pool).await.map(Some)
+        }
+        .await;
+        match result {
+            Ok(Some(result)) => info!(
+                target: "notification", %post_id, %trace_id, %actor_id, %author_id,
+                push_attempted_count = result.attempted_count, push_sent_count = result.sent_count,
+                "trace_reshared_push_dispatch_completed"
+            ),
+            Ok(None) => {}
+            Err(err) => warn!(
+                target: "notification", %post_id, %trace_id, %actor_id, %author_id,
+                error = %err.message, "trace_reshared_push_dispatch_failed"
+            ),
+        }
+    });
+}
+
 /// Notifies the original trace owner when someone they actively mentioned adds a complement.
 /// Parent owners can also create complements themselves, but those deliberately produce no
 /// self-notification.

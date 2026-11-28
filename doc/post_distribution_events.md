@@ -98,6 +98,18 @@ rate limits remain. Access is rechecked before push attempts and before processi
 distribution emails. An archived/revoked post's email is suppressed.
 Mention notifications remain independently deduplicated on the mention.
 
+A mentioned reader's first publication of a reshare sends a separate mobile
+push to the original trace author, even if audience notifications are set to
+`none`. Editing, archiving and republishing the same post, and explicit later
+distribution events don't repeat it. The author isn't also sent the ordinary
+audience notification for that first event. It has no email fallback.
+
+The push data uses `event_type: "trace_reshared"`, `trace_id` (the original
+trace to open), `post_id` (the reshare), `actor_user_id`,
+`actor_display_name` and optional `actor_avatar_url`. It contains no excerpt
+or trace title. This is separate from the notification granting permission
+to reshare.
+
 ## Archival snapshots (trace author only)
 
 Finalization automatically inserts a `trace_versions` snapshot in the same database

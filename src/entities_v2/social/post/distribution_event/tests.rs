@@ -316,6 +316,62 @@ async fn distribution_events_are_idempotent_archival_and_do_not_change_access_or
     .unwrap()
     .0;
     assert_eq!(versions.items[0].content, "Original");
+
+    pool.get()
+        .unwrap()
+        .batch_execute(&format!(
+            "INSERT INTO trace_mentions(trace_id,mentioned_user_id,allows_reshare)
+             VALUES('{trace}','{reader}',true)"
+        ))
+        .unwrap();
+    let reshare = NewPost {
+        source_trace_id: Some(trace),
+        source_document_id: None,
+        source_album_id: None,
+        post_type: PostType::Idea,
+        interaction_type: PostInteractionType::Output,
+        user_id: reader,
+        publishing_date: None,
+        status: PostStatus::Draft,
+    }
+    .create(&pool)
+    .unwrap();
+    assert!(!can_notify_trace_reshare_author(reshare.id, trace, reader, owner, &pool).unwrap());
+    let mut reshare = reshare;
+    reshare.notification_mode = PostNotificationMode::None;
+    reshare.status = PostStatus::Published;
+    // The first event must stay first even when its display date is in the future.
+    reshare.publishing_date = Some(chrono::Utc::now().naive_utc() + chrono::Duration::days(1));
+    let reshare = reshare.update(&pool).unwrap();
+    assert!(is_first_dispatch_for_post(&reshare, &pool).unwrap());
+    assert!(can_notify_trace_reshare_author(reshare.id, trace, reader, owner, &pool).unwrap());
+    assert!(eligible_recipients(&reshare, &pool).unwrap().is_empty());
+    let (later, _) = create(
+        reshare.id,
+        reader,
+        PostDistributionEventInput {
+            idempotency_key: Uuid::new_v4(),
+            trace_version_id: None,
+            notifications: NotificationOptions {
+                notification_mode: Some(PostNotificationMode::None),
+                notification_user_ids: None,
+            },
+        },
+        &pool,
+    )
+    .unwrap();
+    let current = Post::find_full(reshare.id, &pool).unwrap();
+    assert_eq!(current.last_distribution_event_id, Some(later.id));
+    assert!(!is_first_dispatch_for_post(&current, &pool).unwrap());
+    assert!(is_first_dispatch_for_post(&reshare, &pool).unwrap());
+    pool.get()
+        .unwrap()
+        .batch_execute(&format!(
+            "UPDATE trace_mentions SET allows_reshare=false
+             WHERE trace_id='{trace}' AND mentioned_user_id='{reader}'"
+        ))
+        .unwrap();
+    assert!(!can_notify_trace_reshare_author(reshare.id, trace, reader, owner, &pool).unwrap());
     pool.get()
         .unwrap()
         .batch_execute(&format!(
