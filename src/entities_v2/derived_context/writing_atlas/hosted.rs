@@ -58,7 +58,11 @@ async fn describe(
     if let Some(user_id) = user_id {
         request = request.with_user_id(user_id);
     }
-    Ok(request.execute::<AtlasDescription>().await?.normalized())
+    let description = request
+        .execute::<AtlasDescription>()
+        .await
+        .map_err(|err| anyhow::anyhow!("Atlas description: {}", err.message))?;
+    Ok(description.normalized())
 }
 
 /// Playground only. Never requires a database or records a user's prompts.
@@ -91,11 +95,13 @@ pub async fn run(
         if Instant::now() >= deadline {
             break;
         }
-        let user = User::find(&user_id, pool)?;
+        let user = User::find(&user_id, pool)
+            .map_err(|err| anyhow::anyhow!("Atlas user lookup failed ({})", err.status_code))?;
         if !user.allows_ai_features() {
             break;
         }
-        ensure_ai_usage_allowed(&user, None, AiUsageKind::WritingAtlasDescription, pool)?;
+        ensure_ai_usage_allowed(&user, None, AiUsageKind::WritingAtlasDescription, pool)
+            .map_err(|err| anyhow::anyhow!("Atlas AI usage check: {}", err.message))?;
         // Recheck consent, snapshot identity, and source eligibility just before egress.
         let inputs = persist::description_inputs(conn, &job)?;
         if inputs.is_empty() || inputs.len() != job.representative_trace_ids.len() {
