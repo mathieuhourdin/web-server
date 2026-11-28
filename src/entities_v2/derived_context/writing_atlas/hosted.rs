@@ -14,7 +14,7 @@ use crate::{
         },
         user::User,
     },
-    openai_handler::GptRequestConfig,
+    openai_handler::{gpt_responses_handler::GptReasoningEffort, GptRequestConfig},
 };
 
 use super::{
@@ -22,7 +22,7 @@ use super::{
     persist::{self, DescriptionInput},
 };
 
-pub const DESCRIPTION_MODEL: &str = "gpt-5.6-luna";
+pub const DESCRIPTION_MODEL: &str = "gpt-6-luna";
 const EXCERPT_LIMIT: usize = 1_400;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 
@@ -54,6 +54,7 @@ async fn describe(
         None,
     )
     .with_display_name(ATLAS_DESCRIPTION_CALL_NAME)
+    .with_reasoning_effort(GptReasoningEffort::Low)
     .with_metadata_only(800);
     if let Some(user_id) = user_id {
         request = request.with_user_id(user_id);

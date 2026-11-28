@@ -21,12 +21,14 @@ def cluster(rows):
                                "leaf", 5, 3)
     corpus_words = compute.keyword_counts(row["title"] for row in rows)
     groups = []
-    for _, members, representatives, _ in compute.members_and_representatives(fit.labels_, similarity):
+    for _, members, ranking, _ in compute.members_and_rankings(fit.labels_, similarity):
         terms = compute.keyword_counts(rows[i]["title"] for i in members)
         groups.append({
             "terms": compute.distinctive_terms(terms, corpus_words, len(rows)),
             "trace_ids": [rows[i]["id"] for i in members],
-            "representative_trace_ids": [rows[i]["id"] for i in representatives],
+            "representative_trace_ids": [rows[i]["id"] for i, _ in ranking[:4]],
+            "ranked_traces": [{"trace_id": rows[i]["id"], "centrality": score}
+                              for i, score in ranking],
         })
     return groups
 

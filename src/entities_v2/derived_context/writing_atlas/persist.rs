@@ -136,6 +136,9 @@ pub(super) fn next_job(conn: &mut PgConnection) -> QueryResult<Option<Job>> {
             WHERE u.ai_features_enabled AND u.ai_features_enabled_by_admin
                 AND u.principal_type = 'HUMAN' AND u.is_platform_user
                 AND (a.dirty OR EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(a.snapshot->'groups') AS g
+                    WHERE jsonb_typeof(g.value->'ranked_traces') IS DISTINCT FROM 'array'
+                ) OR EXISTS (
                     SELECT 1 FROM writing_atlas_eligible_traces t
                     WHERE t.user_id = a.user_id AND NOT EXISTS (
                         SELECT 1 FROM trace_embeddings e WHERE e.trace_id = t.id AND e.model_revision = $1

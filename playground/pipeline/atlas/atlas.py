@@ -19,7 +19,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workers" / "writing_atlas"))
 from compute import (CHUNK_TOKENS, MODEL_REVISION, cosine_similarity, distinctive_terms,
                      embed, fit_clusters, keyword_counts, load_model,
-                     members_and_representatives, reduce_vectors)
+                     members_and_rankings, reduce_vectors)
 
 
 OUTPUT = Path(__file__).resolve().parents[1] / "generated" / "atlas"
@@ -123,7 +123,7 @@ def analyze(traces, vectors):
         fit = fit_clusters(clustering_similarity, method, min_size, min_samples)
         labels = fit.labels_
         groups = []
-        for label, members, central, neighbors in members_and_representatives(labels, similarity):
+        for label, members, ranking, neighbors in members_and_rankings(labels, similarity):
             size = len(members)
             member_traces = [traces[i] for i in members]
             group_words = keyword_counts(trace.text for trace in member_traces)
@@ -133,7 +133,9 @@ def analyze(traces, vectors):
                 "mean_pair_similarity": round(float(neighbors[np.triu_indices(size, k=1)].mean()), 4),
                 "first_date": member_traces[0].date, "last_date": member_traces[-1].date,
                 "by_month": dict(Counter(t.date[:7] for t in member_traces)),
-                "representatives": [traces[i].preview() for i in central],
+                "representatives": [traces[i].preview() for i, _ in ranking[:4]],
+                "ranked_traces": [{"trace_id": traces[i].id, "centrality": score}
+                                  for i, score in ranking],
                 "members": [{"id": traces[i].id, "strength": round(float(fit.probabilities_[i]), 3)}
                             for i in members],
             })

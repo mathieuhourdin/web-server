@@ -13,8 +13,15 @@ pub(super) struct AtlasGroup {
     pub terms: Vec<String>,
     pub trace_ids: Vec<Uuid>,
     pub representative_trace_ids: Vec<Uuid>,
+    pub ranked_traces: Option<Vec<RankedTrace>>,
     pub title: Option<String>,
     pub summary: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct RankedTrace {
+    pub trace_id: Uuid,
+    pub centrality: f64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -78,4 +85,25 @@ pub struct AtlasResponse {
     pub enabled: bool,
     pub generated_at: Option<DateTime<Utc>>,
     pub(super) atlas: Option<AtlasSnapshot>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AtlasGroup;
+    use serde_json::json;
+
+    #[test]
+    fn old_groups_are_readable_without_a_ranking() {
+        let group: AtlasGroup = serde_json::from_value(json!({
+            "terms": [],
+            "trace_ids": [],
+            "representative_trace_ids": [],
+            "title": "Existing title"
+        }))
+        .unwrap();
+        assert!(group.ranked_traces.is_none());
+        let response = serde_json::to_value(group).unwrap();
+        assert_eq!(response["ranked_traces"], json!(null));
+        assert_eq!(response["title"], "Existing title");
+    }
 }

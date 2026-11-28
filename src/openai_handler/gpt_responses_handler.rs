@@ -211,6 +211,24 @@ fn extract_token_usage(body: &str) -> TokenUsage {
 }
 
 fn model_token_prices(model: &str) -> Option<ModelTokenPrices> {
+    // Standard text rates: https://developers.openai.com/api/docs/models/gpt-6.2-sol
+    if model == "gpt-6.2-sol" || model.starts_with("gpt-6.2-sol-") {
+        return Some(ModelTokenPrices {
+            input_per_million: 2.00,
+            cached_input_per_million: 0.10,
+            output_per_million: 10.00,
+            long_context_threshold: Some(272_000),
+        });
+    }
+    // Standard text rates: https://developers.openai.com/api/docs/models/gpt-6-luna
+    if model == "gpt-6-luna" || model.starts_with("gpt-6-luna-") {
+        return Some(ModelTokenPrices {
+            input_per_million: 0.10,
+            cached_input_per_million: 0.01,
+            output_per_million: 0.50,
+            long_context_threshold: Some(272_000),
+        });
+    }
     // USD per one million tokens, verified against the official OpenAI model pages on 2026-09-08.
     if model == "gpt-5.6-terra" || model.starts_with("gpt-5.6-terra-") {
         return Some(ModelTokenPrices {
@@ -705,6 +723,30 @@ mod tests {
 
         let price = estimate_price_usd("gpt-5.6-terra", &usage).unwrap();
         assert!((price - 0.03).abs() < 1e-12);
+    }
+
+    #[test]
+    fn estimates_gpt_6_2_sol_price() {
+        let usage = TokenUsage {
+            input_tokens: 12_000,
+            cached_input_tokens: 2_000,
+            reasoning_tokens: 300,
+            output_tokens: 800,
+        };
+        let price = estimate_price_usd("gpt-6.2-sol", &usage).unwrap();
+        assert!((price - 0.0282).abs() < 1e-12);
+    }
+
+    #[test]
+    fn estimates_gpt_6_luna_price() {
+        let usage = TokenUsage {
+            input_tokens: 12_000,
+            cached_input_tokens: 2_000,
+            reasoning_tokens: 300,
+            output_tokens: 800,
+        };
+        let price = estimate_price_usd("gpt-6-luna", &usage).unwrap();
+        assert!((price - 0.00142).abs() < 1e-12);
     }
 
     #[test]

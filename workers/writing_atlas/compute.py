@@ -103,13 +103,17 @@ def fit_clusters(similarity, method, min_size, min_samples):
                    copy=True).fit(distances)
 
 
-def members_and_representatives(labels, similarity):
+def members_and_rankings(labels, similarity):
     counts = Counter(int(label) for label in labels if label >= 0)
     for label in sorted(counts, key=lambda label: (-counts[label], label)):
         members = np.flatnonzero(labels == label)
         pair_similarity = similarity[np.ix_(members, members)]
-        representatives = members[np.argsort(-pair_similarity.mean(axis=1), kind="stable")[:4]]
-        yield label, members, representatives, pair_similarity
+        # Average similarity to the other traces, not to the trace itself.
+        scores = np.clip((pair_similarity.sum(axis=1) - pair_similarity.diagonal())
+                         / max(1, len(members) - 1), -1, 1)
+        order = np.argsort(-scores, kind="stable")
+        ranking = [(members[i], float(scores[i])) for i in order]
+        yield label, members, ranking, pair_similarity
 
 
 def keyword_counts(texts):

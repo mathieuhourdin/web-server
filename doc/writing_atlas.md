@@ -16,11 +16,17 @@ loss of eligibility hides its old snapshot immediately; the next run rebuilds it
 When ready, `atlas` contains `model_revision`, `total_trace_count`,
 `included_trace_count`, `ungrouped_trace_count`, and `groups`. Each group
 contains optional keyword clues in `terms` (derived from trace titles),
-`trace_ids` (complete group in date order) and `representative_trace_ids`
-(up to four central traces, also in `trace_ids`). It also has `title` and
-`summary` (both nullable). The production description worker sends short
-excerpts of up to four representative traces per group to the existing
-OpenAI integration. Embeddings and clustering stay local; request excerpts
+`trace_ids` (complete group in date order), `ranked_traces`, and
+`representative_trace_ids` (the first four ranked traces). `ranked_traces`
+contains all group members as `{trace_id, centrality}`, most central first.
+Centrality is mean cosine similarity to the other members on the original
+embeddings (range −1 to 1), not a confidence or importance score. Equal
+scores retain chronological order. Older snapshots return
+`ranked_traces: null` until the grouping worker refreshes them using saved
+embeddings. Reading an Atlas never computes scores. Groups also have nullable
+`title` and `summary` fields. The production description worker sends short
+excerpts of up to four representative traces per group to GPT-6 Luna via the
+existing OpenAI integration. Embeddings and clustering stay local; request excerpts
 and generated descriptions are not kept in LLM call logs. Titles may arrive after the
 atlas itself; display `terms` as a fallback. The group fields can change
 without changing `generated_at`, which dates the grouping. An ordinary

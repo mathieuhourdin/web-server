@@ -227,11 +227,27 @@ fn validate_groups(groups: &[AtlasGroup], inputs: &[persist::ClusterInput]) -> R
                     .all(|id| { eligible.contains(id) && grouped.insert(*id) }),
             "invalid writing atlas group membership"
         );
-        let reps: HashSet<_> = group.representative_trace_ids.iter().collect();
+        let rank = group
+            .ranked_traces
+            .as_ref()
+            .context("writing atlas worker did not return ranks")?;
+        let mut members: HashSet<_> = group.trace_ids.iter().collect();
         ensure!(
-            (1..=4).contains(&reps.len())
-                && reps.len() == group.representative_trace_ids.len()
-                && reps.iter().all(|id| group.trace_ids.contains(id)),
+            rank.len() == group.trace_ids.len()
+                && rank.iter().all(|row| {
+                    (-1.0..=1.0).contains(&row.centrality) && members.remove(&row.trace_id)
+                })
+                && rank
+                    .windows(2)
+                    .all(|pair| pair[0].centrality >= pair[1].centrality),
+            "invalid writing atlas ranking"
+        );
+        ensure!(
+            group
+                .representative_trace_ids
+                .iter()
+                .copied()
+                .eq(rank.iter().take(4).map(|row| row.trace_id)),
             "invalid writing atlas representatives"
         );
         ensure!(
