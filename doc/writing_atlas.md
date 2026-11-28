@@ -33,3 +33,31 @@ without changing `generated_at`, which dates the grouping. An ordinary
 regrouping keeps descriptions when the representative trace IDs are unchanged,
 even if the group gained other members. Vectors and source text are not
 returned.
+
+## Projection
+
+`GET /me/writing_atlas/projection` requires `snapshot=<generated_at>` (RFC 3339,
+from the main Atlas response). It uses the same private, AI-enabled access as
+the Atlas itself.
+
+- `layout=plane` (default) requires three distinct zero-based group indices
+  `a`, `b`, and `c`. `scope=selected_groups` (default) shows their traces,
+  `all` shows every included trace, and `group_centers` shows the other
+  centers in addition to the three anchors. Coordinates are an orthogonal
+  projection of the original embedding space.
+- `layout=umap` accepts no anchors and uses `scope=all`. The existing worker
+  publishes the ordinary Atlas before fitting UMAP on the same saved embeddings.
+  A failed UMAP fit does not discard the Atlas or disable plane projections.
+
+The response contains `generated_at`, `layout`, `scope`, `bounds`
+(`min_x`, `max_x`, `min_y`, `max_y`), `anchors`, and `points`. Trace points
+include `trace_id`, `finalized_at`, `group_index` (null for ungrouped), and
+`x`/`y` coordinates. Group centers have a `name` and no trace ID or date.
+Only plane points have `distance_from_plane`; only the plane has anchors.
+Filter dates and distances client-side without rescaling the map.
+
+An invalid or near-collinear anchor selection returns 400. A projection may
+return 409 with a `details.code` of `snapshot_changed` (reload the main Atlas),
+`atlas_pending`, `snapshot_refresh_pending`, `umap_pending`, or
+`umap_unavailable`. No embeddings, trace text, or cached UMAP data are added
+to the main Atlas response.

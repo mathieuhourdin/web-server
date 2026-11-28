@@ -10,7 +10,7 @@ use tokio::{
 };
 
 use super::{
-    model::{AtlasDescription, AtlasGroup, AtlasSnapshot, DIMENSIONS, MODEL_REVISION},
+    model::{AtlasDescription, AtlasGroup, AtlasSnapshot, UmapPoint, DIMENSIONS, MODEL_REVISION},
     persist,
 };
 
@@ -44,6 +44,7 @@ impl ComputeWorker {
             .env("OMP_NUM_THREADS", "1")
             .env("OPENBLAS_NUM_THREADS", "1")
             .env("MKL_NUM_THREADS", "1")
+            .env("NUMBA_NUM_THREADS", "1")
             .env("VECLIB_MAXIMUM_THREADS", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -157,10 +158,52 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
             total_trace_count: inputs.first().map_or(0, |entry| entry.total),
             included_trace_count: inputs.len(),
             ungrouped_trace_count: inputs.len() - grouped,
+            ungrouped_trace_ids: {
+                let grouped_ids: HashSet<_> = groups
+                    .iter()
+                    .flat_map(|g| g.trace_ids.iter().copied())
+                    .collect();
+                inputs
+                    .iter()
+                    .filter(|row| !grouped_ids.contains(&row.id))
+                    .map(|row| row.id)
+                    .collect()
+            },
+            umap: None,
+            umap_attempted: false,
             groups,
         };
-        if persist::publish_snapshot(conn, &job, snapshot)? {
+        if let Some(generated_at) = persist::publish_snapshot(conn, &job, snapshot)? {
             published += 1;
+            // Publish grouping first; an optional layout timeout never rolls it back.
+            // If the remaining budget is too small, leave it pending for a fresh run.
+            if inputs.len() >= 3
+                && deadline.saturating_duration_since(Instant::now()) < Duration::from_secs(20)
+            {
+                break;
+            }
+            let points: Option<Vec<UmapPoint>> = if inputs.len() >= 3 {
+                match worker(&mut compute, opts) {
+                    Ok(worker) => match timeout_at(deadline, worker.call("umap", &inputs)).await {
+                        Ok(Ok(points)) => points,
+                        _ => {
+                            compute.take();
+                            None
+                        }
+                    },
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
+            let points = points.filter(|points| {
+                let mut expected: HashSet<_> = inputs.iter().map(|row| row.id).collect();
+                points.len() == inputs.len()
+                    && points
+                        .iter()
+                        .all(|p| p.x.is_finite() && p.y.is_finite() && expected.remove(&p.trace_id))
+            });
+            persist::save_umap_attempt(conn, &job, generated_at, points.as_deref())?;
         }
     }
     let budget_exhausted = Instant::now() >= deadline;

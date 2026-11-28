@@ -50,10 +50,30 @@ pub(super) struct AtlasSnapshot {
     pub total_trace_count: i64,
     pub included_trace_count: usize,
     pub ungrouped_trace_count: usize,
+    #[serde(default, skip_serializing)]
+    pub ungrouped_trace_ids: Vec<Uuid>,
+    #[serde(default, skip_serializing)]
+    pub umap: Option<Vec<UmapPoint>>,
+    #[serde(default, skip_serializing)]
+    pub umap_attempted: bool,
     pub groups: Vec<AtlasGroup>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct UmapPoint {
+    pub trace_id: Uuid,
+    pub x: f64,
+    pub y: f64,
+}
+
 impl AtlasSnapshot {
+    pub fn stored_value(&self) -> serde_json::Result<serde_json::Value> {
+        let mut value = serde_json::to_value(self)?;
+        value["ungrouped_trace_ids"] = serde_json::to_value(&self.ungrouped_trace_ids)?;
+        value["umap"] = serde_json::to_value(&self.umap)?;
+        value["umap_attempted"] = serde_json::to_value(self.umap_attempted)?;
+        Ok(value)
+    }
     pub fn reuse_descriptions(&mut self, previous: AtlasSnapshot) {
         fn key(ids: &[Uuid]) -> Vec<Uuid> {
             let mut key = ids.to_vec();

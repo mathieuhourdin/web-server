@@ -33,6 +33,20 @@ def cluster(rows):
     return groups
 
 
+def umap_layout(rows):
+    import umap
+    vectors = np.asarray([row["embedding"] for row in rows], dtype=np.float32)
+    if len(rows) < 3:
+        return None
+    coords = umap.UMAP(n_components=2, n_neighbors=min(15, len(rows) - 1),
+                       init="random" if len(rows) <= 4 else "spectral",
+                       metric="cosine", random_state=42, n_jobs=1).fit_transform(vectors)
+    if coords.shape != (len(rows), 2) or not np.isfinite(coords).all():
+        return None
+    return [{"trace_id": row["id"], "x": float(point[0]), "y": float(point[1])}
+            for row, point in zip(rows, coords)]
+
+
 def main(model_dir):
     model = None
     describer = None
@@ -48,6 +62,12 @@ def main(model_dir):
                 result = compute.embed(model, texts, batch_size=4, max_chunks=8).tolist()
             elif request["op"] == "cluster" and 5 <= len(rows) <= 2000:
                 result = cluster(rows)
+            elif request["op"] == "umap" and 3 <= len(rows) <= 2000:
+                try:
+                    result = umap_layout(rows)
+                except Exception as exc:
+                    print(f"writing atlas UMAP unavailable: {type(exc).__name__}", file=sys.stderr)
+                    result = None
             elif request["op"] == "describe" and 1 <= len(rows) <= 4:
                 if describer is None:
                     from describe import Describer

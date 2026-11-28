@@ -63,7 +63,8 @@ pub(super) struct ClusterInput {
 
 pub(super) fn read(conn: &mut PgConnection, user_id: Uuid) -> Result<AtlasResponse, PpdcError> {
     let row = diesel::sql_query(
-        "SELECT a.generated_at, a.snapshot FROM writing_atlases a JOIN users u ON u.id = a.user_id
+        "SELECT a.generated_at, a.snapshot - 'umap' - 'ungrouped_trace_ids' - 'umap_attempted' AS snapshot
+         FROM writing_atlases a JOIN users u ON u.id = a.user_id
          WHERE a.user_id = $1 AND u.ai_features_enabled AND u.ai_features_enabled_by_admin
            AND u.principal_type = 'HUMAN' AND u.is_platform_user",
     )
@@ -135,7 +136,7 @@ pub(super) fn next_job(conn: &mut PgConnection) -> QueryResult<Option<Job>> {
             FROM writing_atlases a JOIN users u ON u.id = a.user_id
             WHERE u.ai_features_enabled AND u.ai_features_enabled_by_admin
                 AND u.principal_type = 'HUMAN' AND u.is_platform_user
-                AND (a.dirty OR EXISTS (
+                AND (a.dirty OR (a.snapshot IS NOT NULL AND NOT (a.snapshot @> '{\"umap_attempted\": true}'::jsonb)) OR EXISTS (
                     SELECT 1 FROM jsonb_array_elements(a.snapshot->'groups') AS g
                     WHERE jsonb_typeof(g.value->'ranked_traces') IS DISTINCT FROM 'array'
                 ) OR EXISTS (
@@ -154,6 +155,27 @@ pub(super) fn next_job(conn: &mut PgConnection) -> QueryResult<Option<Job>> {
     .bind::<Text, _>(MODEL_REVISION)
     .get_result(conn)
     .optional()
+}
+
+pub(super) fn save_umap_attempt(
+    conn: &mut PgConnection,
+    job: &Job,
+    generated_at: DateTime<Utc>,
+    points: Option<&[super::model::UmapPoint]>,
+) -> anyhow::Result<()> {
+    let update = serde_json::json!({"umap":points,"umap_attempted":true});
+    diesel::sql_query(
+        "UPDATE writing_atlases SET snapshot = snapshot || $5
+         WHERE user_id = $1 AND enrollment_id = $2 AND revision = $3
+           AND generated_at = $4 AND snapshot IS NOT NULL",
+    )
+    .bind::<SqlUuid, _>(job.user_id)
+    .bind::<SqlUuid, _>(job.enrollment_id)
+    .bind::<BigInt, _>(job.revision)
+    .bind::<Timestamptz, _>(generated_at)
+    .bind::<Jsonb, _>(update)
+    .execute(conn)?;
+    Ok(())
 }
 
 pub(super) fn missing(
@@ -270,7 +292,12 @@ pub(super) fn publish_snapshot(
     conn: &mut PgConnection,
     job: &Job,
     mut snapshot: AtlasSnapshot,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<Option<DateTime<Utc>>> {
+    #[derive(QueryableByName)]
+    struct PublishedAt {
+        #[diesel(sql_type = Timestamptz)]
+        generated_at: DateTime<Utc>,
+    }
     conn.transaction(|conn| {
         let previous = diesel::sql_query(
             "SELECT generated_at, snapshot FROM writing_atlases
@@ -282,7 +309,7 @@ pub(super) fn publish_snapshot(
         .get_result::<SnapshotRow>(conn)
         .optional()?;
         let Some(previous) = previous else {
-            return Ok(false);
+            return Ok(None);
         };
         if let Some(previous) = previous.snapshot {
             snapshot.reuse_descriptions(serde_json::from_value(previous)?);
@@ -290,14 +317,17 @@ pub(super) fn publish_snapshot(
         diesel::sql_query(
             "UPDATE writing_atlases
          SET snapshot = $4, generated_at = now(), dirty = false
-         WHERE user_id = $1 AND enrollment_id = $2 AND revision = $3",
+         WHERE user_id = $1 AND enrollment_id = $2 AND revision = $3
+         RETURNING generated_at",
         )
         .bind::<SqlUuid, _>(job.user_id)
         .bind::<SqlUuid, _>(job.enrollment_id)
         .bind::<BigInt, _>(job.revision)
-        .bind::<Jsonb, _>(serde_json::to_value(snapshot)?)
-        .execute(conn)?;
-        Ok(true)
+        .bind::<Jsonb, _>(snapshot.stored_value()?)
+        .get_result::<PublishedAt>(conn)
+        .optional()
+        .map(|row| row.map(|row| row.generated_at))
+        .map_err(Into::into)
     })
 }
 
