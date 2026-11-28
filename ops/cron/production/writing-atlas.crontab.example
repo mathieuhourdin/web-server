@@ -1,3 +1,4 @@
-# Install only after a successful manual pilot. Adjust the absolute directory,
-# Compose project/file, and timezone. The project .env supplies private inputs.
-30 2 * * * cd /srv/hupo && /usr/bin/docker compose -p mathieu -f prod-docker-compose.yml -f ops/writing-atlas/compose.yml run --rm --no-deps -T writing-atlas >> /var/log/matieregrise/writing_atlas.log 2>&1
+# Merge into the mathieu user crontab after a successful manual run.
+# The production VM uses Etc/UTC. Leave at least ten minutes before the backup.
+# The wrapper inherits the DB connection from the API without a second secret.
+30 2 * * * WRITING_ATLAS_BUDGET_SECONDS=600 /bin/bash -o pipefail -c '/bin/bash /home/mathieu/writing-atlas-pilot/run-pilot.sh group 2>&1 | /usr/bin/logger -t hupo-writing-atlas'

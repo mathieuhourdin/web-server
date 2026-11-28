@@ -11,6 +11,7 @@ to Git: the existing application jobs contain an internal API authentication tok
 | Pending analyses / pipeline jobs | Every 20 minutes | `mathieu` user crontab | `production/mathieu.crontab.example` |
 | Pending emails | Every 20 minutes | `mathieu` user crontab | `production/mathieu.crontab.example` |
 | Shared-journal daily digests | Every 20 minutes | `mathieu` user crontab | `production/mathieu.crontab.example` |
+| Writing Atlas grouping and UMAP | 02:30 UTC nightly | `mathieu` user crontab | `production/writing-atlas.crontab.example` |
 | PostgreSQL backup to GCS | 03:00 and 15:00 UTC | `/etc/cron.d/hupo-db-backup` | `../backups/hupo-db-backup.cron` |
 | Certificate renewal fallback | Twice daily, skipped under systemd | `/etc/cron.d/certbot` | `production/certbot.cron` |
 
