@@ -179,7 +179,7 @@ async fn enrich(conn: &mut PgConnection, opts: &Options, deadline: Instant) -> R
     let mut compute = None;
     let mut described = 0;
     let mut deferred = 0;
-    for job in persist::pending_descriptions(conn)? {
+    for job in persist::pending_descriptions(conn, None, 24)? {
         if Instant::now() >= deadline {
             break;
         }
@@ -196,10 +196,7 @@ async fn enrich(conn: &mut PgConnection, opts: &Options, deadline: Instant) -> R
             break;
         };
         let description: Option<AtlasDescription> = result?;
-        let valid = description.filter(|text| {
-            (1..=100).contains(&text.title.trim().chars().count())
-                && (1..=500).contains(&text.summary.trim().chars().count())
-        });
+        let valid = description.and_then(AtlasDescription::normalized);
         if persist::save_description(conn, &job, valid.as_ref())? {
             if valid.is_some() {
                 described += 1;

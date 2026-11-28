@@ -1,6 +1,6 @@
 use crate::entities_v2::error::PpdcError;
 use crate::openai_handler::gpt_responses_handler::{
-    make_gpt_request, GptReasoningEffort, GptVerbosity,
+    make_gpt_request_with_options, GptReasoningEffort, GptRequestOptions, GptVerbosity,
 };
 use uuid::Uuid;
 
@@ -16,6 +16,7 @@ pub struct GptRequestConfig {
     pub display_name: Option<String>,
     pub reasoning_effort: Option<GptReasoningEffort>,
     pub verbosity: Option<GptVerbosity>,
+    options: GptRequestOptions,
 }
 
 impl GptRequestConfig {
@@ -37,6 +38,7 @@ impl GptRequestConfig {
             display_name: None,
             reasoning_effort: None,
             verbosity: None,
+            options: GptRequestOptions::default(),
         }
     }
 
@@ -65,13 +67,21 @@ impl GptRequestConfig {
         self
     }
 
+    pub(crate) fn with_metadata_only(mut self, max_output_tokens: u32) -> Self {
+        self.options = GptRequestOptions {
+            metadata_only: true,
+            max_output_tokens: Some(max_output_tokens),
+        };
+        self
+    }
+
     pub async fn execute<T>(&self) -> Result<T, PpdcError>
     where
         T: for<'de> serde::Deserialize<'de>,
     {
         match self.execute_with_user_prompt(&self.user_prompt).await {
             Ok(result) => Ok(result),
-            Err(error) if is_incomplete_response_error(&error) => {
+            Err(error) if !self.options.metadata_only && is_incomplete_response_error(&error) => {
                 tracing::warn!(
                     target: "work_analyzer",
                     display_name = self.display_name.as_deref().unwrap_or("unknown"),
@@ -92,7 +102,7 @@ impl GptRequestConfig {
     where
         T: for<'de> serde::Deserialize<'de>,
     {
-        Ok(make_gpt_request(
+        Ok(make_gpt_request_with_options(
             self.model.clone(),
             self.reasoning_effort.clone(),
             self.verbosity.clone(),
@@ -103,6 +113,7 @@ impl GptRequestConfig {
             self.analysis_id,
             self.message_id,
             self.user_id,
+            self.options,
         )
         .await?)
     }

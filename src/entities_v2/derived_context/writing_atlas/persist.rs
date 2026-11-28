@@ -3,13 +3,13 @@ use diesel::prelude::*;
 use diesel::sql_types::{
     Array, BigInt, Bool, Float4, Integer, Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::model::{
     AtlasDescription, AtlasResponse, AtlasSnapshot, MAX_CLUSTER_TRACES, MODEL_REVISION,
 };
-use crate::entities_v2::error::{ErrorType, PpdcError};
+use crate::entities_v2::error::PpdcError;
 
 #[derive(QueryableByName)]
 struct IdRow {
@@ -84,40 +84,34 @@ pub(super) fn read(conn: &mut PgConnection, user_id: Uuid) -> Result<AtlasRespon
     }
 }
 
-pub(super) fn set_enabled(
+pub(super) fn get_or_initialize(
     conn: &mut PgConnection,
     user_id: Uuid,
-    enabled: bool,
 ) -> Result<AtlasResponse, PpdcError> {
+    let existing = read(conn, user_id)?;
+    if existing.enabled {
+        return Ok(existing);
+    }
     conn.transaction(|conn| {
-        if enabled {
-            let user = diesel::sql_query(
-                "SELECT id FROM users WHERE id = $1 AND ai_features_enabled
-                 AND ai_features_enabled_by_admin AND principal_type = 'HUMAN'
-                 AND is_platform_user FOR SHARE",
-            )
-            .bind::<SqlUuid, _>(user_id)
-            .get_result::<IdRow>(conn)
-            .optional()?;
-            let Some(user) = user else {
-                return Err(PpdcError::new(
-                    403,
-                    ErrorType::ApiError,
-                    "AI features are disabled for this account".into(),
-                ));
-            };
-            diesel::sql_query(
-                "INSERT INTO writing_atlases (user_id, enrollment_id) VALUES ($1, $2)
-                 ON CONFLICT (user_id) DO NOTHING",
-            )
-            .bind::<SqlUuid, _>(user.id)
-            .bind::<SqlUuid, _>(Uuid::new_v4())
-            .execute(conn)?;
-        } else {
-            diesel::sql_query("DELETE FROM writing_atlases WHERE user_id = $1")
-                .bind::<SqlUuid, _>(user_id)
-                .execute(conn)?;
-        }
+        // Serialize initialization with the trigger deleting Atlas state when AI is disabled.
+        let user = diesel::sql_query(
+            "SELECT id FROM users WHERE id = $1 AND ai_features_enabled
+             AND ai_features_enabled_by_admin AND principal_type = 'HUMAN'
+             AND is_platform_user FOR SHARE",
+        )
+        .bind::<SqlUuid, _>(user_id)
+        .get_result::<IdRow>(conn)
+        .optional()?;
+        let Some(user) = user else {
+            return Ok(existing);
+        };
+        diesel::sql_query(
+            "INSERT INTO writing_atlases (user_id, enrollment_id) VALUES ($1, $2)
+             ON CONFLICT (user_id) DO NOTHING",
+        )
+        .bind::<SqlUuid, _>(user.id)
+        .bind::<SqlUuid, _>(Uuid::new_v4())
+        .execute(conn)?;
         read(conn, user_id)
     })
 }
@@ -320,15 +314,20 @@ pub(super) struct DescriptionJob {
     pub representative_trace_ids: Vec<Uuid>,
 }
 
-#[derive(QueryableByName, Serialize)]
+#[derive(QueryableByName, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct DescriptionInput {
     #[diesel(sql_type = Text)]
-    title: String,
+    pub title: String,
     #[diesel(sql_type = Text)]
-    excerpt: String,
+    pub excerpt: String,
 }
 
-pub(super) fn pending_descriptions(conn: &mut PgConnection) -> QueryResult<Vec<DescriptionJob>> {
+pub(super) fn pending_descriptions(
+    conn: &mut PgConnection,
+    user_id: Option<Uuid>,
+    limit: i64,
+) -> QueryResult<Vec<DescriptionJob>> {
     diesel::sql_query(
         "SELECT a.user_id, a.enrollment_id, a.revision, a.generated_at,
             g.ordinality - 1 AS group_index, ARRAY(
@@ -338,10 +337,14 @@ pub(super) fn pending_descriptions(conn: &mut PgConnection) -> QueryResult<Vec<D
          CROSS JOIN LATERAL jsonb_array_elements(a.snapshot->'groups') WITH ORDINALITY AS g
          WHERE a.generated_at IS NOT NULL AND u.ai_features_enabled AND u.ai_features_enabled_by_admin
             AND u.principal_type = 'HUMAN' AND u.is_platform_user
+            AND ($1 IS NULL OR a.user_id = $1)
             AND (g.value->>'title' IS NULL OR g.value->>'summary' IS NULL)
             AND coalesce((g.value->>'description_retry_after')::timestamptz, '-infinity') <= now()
-         ORDER BY g.ordinality, a.generated_at, a.user_id LIMIT 24",
-    ).load(conn)
+         ORDER BY g.ordinality, a.generated_at, a.user_id LIMIT $2",
+    )
+    .bind::<Nullable<SqlUuid>, _>(user_id)
+    .bind::<BigInt, _>(limit)
+    .load(conn)
 }
 
 pub(super) fn description_inputs(
@@ -354,8 +357,11 @@ pub(super) fn description_inputs(
                 left(t.content, 900) || chr(10) || '[…]' || chr(10) || right(t.content, 480)
             ELSE t.content END AS excerpt
          FROM writing_atlas_eligible_traces t JOIN writing_atlases a ON a.user_id = t.user_id
+         JOIN users u ON u.id = a.user_id
          WHERE a.user_id = $1 AND a.enrollment_id = $2 AND a.revision = $3
            AND a.generated_at = $4 AND t.id = ANY($5)
+           AND u.ai_features_enabled AND u.ai_features_enabled_by_admin
+           AND u.principal_type = 'HUMAN' AND u.is_platform_user
          ORDER BY t.finalized_at, t.id",
     )
     .bind::<SqlUuid, _>(job.user_id)

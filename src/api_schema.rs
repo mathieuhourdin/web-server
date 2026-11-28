@@ -183,8 +183,7 @@ fn summary(operation: &Operation, path: &str) -> String {
 
 fn purpose(method: &str, path: &str, fallback: &str) -> String {
     let precise=match (method,path) {
-        ("GET","/me/writing_atlas")=>"Read the caller's private saved writing atlas. Returns {enabled,generated_at,atlas}; atlas is null until ready. Does not run the worker.",
-        ("PUT","/me/writing_atlas")=>"Enable or disable the caller's writing atlas. Requires AI consent to enable; disabling deletes the cached embeddings and result.",
+        ("GET","/me/writing_atlas")=>"Read the caller's private writing atlas. Follows the existing AI settings and initializes state on first access for eligible accounts. Returns {enabled,generated_at,atlas}; atlas is null until ready. No model is called on GET.",
         ("GET","/me/writing_nudges/current")=>"Select or retrieve one stable, private writing nudge for the caller; returns {nudge:object|null}. Fetching does not record exposure. Independent of feed pagination and AI consent.",
         ("POST","/me/writing_nudges/:nudge_id/events")=>"Record shown, dismissed or opened for an owned writing suggestion. Idempotent 204; stale/unknown IDs are harmless no-ops. Does not change trace content or seen state.",
         ("GET","/admin/analytics/user_segments")=>"Current mutually exclusive user breakdown: churners, private writers, publishers, readers, other; lifetime writing counts and 30-day reading/writing inactivity. Admin only.",

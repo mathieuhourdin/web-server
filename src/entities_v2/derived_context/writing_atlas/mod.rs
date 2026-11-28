@@ -1,3 +1,4 @@
+pub mod hosted;
 mod model;
 mod persist;
 pub mod processor;

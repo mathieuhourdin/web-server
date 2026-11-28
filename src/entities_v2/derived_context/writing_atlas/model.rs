@@ -24,6 +24,19 @@ pub(super) struct AtlasDescription {
     pub summary: String,
 }
 
+impl AtlasDescription {
+    pub fn normalized(self) -> Option<Self> {
+        let title = self.title.trim().to_owned();
+        let summary = self.summary.trim().to_owned();
+        if !(1..=100).contains(&title.chars().count())
+            || !(1..=500).contains(&summary.chars().count())
+        {
+            return None;
+        }
+        Some(Self { title, summary })
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct AtlasSnapshot {
     pub model_revision: String,

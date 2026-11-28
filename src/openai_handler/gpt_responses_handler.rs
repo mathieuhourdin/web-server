@@ -71,11 +71,19 @@ struct GPTRequest {
     model: String,
     input: Vec<GPTMessage>,
     max_output_tokens: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    store: Option<bool>,
     text: GPTText,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning: Option<GPTReasoning>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct GptRequestOptions {
+    pub(crate) metadata_only: bool,
+    pub(crate) max_output_tokens: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -332,6 +340,38 @@ pub async fn make_gpt_request<T>(
 where
     T: for<'de> serde::Deserialize<'de>,
 {
+    make_gpt_request_with_options(
+        model,
+        reasoning_effort,
+        verbosity,
+        system_prompt,
+        user_prompt,
+        schema,
+        display_name,
+        analysis_id,
+        message_id,
+        user_id,
+        GptRequestOptions::default(),
+    )
+    .await
+}
+
+pub(crate) async fn make_gpt_request_with_options<T>(
+    model: String,
+    reasoning_effort: Option<GptReasoningEffort>,
+    verbosity: Option<GptVerbosity>,
+    system_prompt: String,
+    user_prompt: String,
+    schema: Option<serde_json::Value>,
+    display_name: Option<&str>,
+    analysis_id: Option<Uuid>,
+    message_id: Option<Uuid>,
+    user_id: Option<Uuid>,
+    options: GptRequestOptions,
+) -> Result<T, Box<dyn std::error::Error + Send + Sync>>
+where
+    T: for<'de> serde::Deserialize<'de>,
+{
     let api_key = environment::get_openai_api_key();
     let base_url = environment::get_openai_api_base_url();
     let request_url = build_responses_url(&base_url);
@@ -352,7 +392,8 @@ where
                 content: user_prompt.clone(),
             },
         ],
-        max_output_tokens: 22500,
+        max_output_tokens: options.max_output_tokens.unwrap_or(22500),
+        store: options.metadata_only.then_some(false),
         // GPT-5 family models reject `temperature`, including when no explicit
         // reasoning configuration is sent. Older non-reasoning models retain the
         // existing deterministic default.
@@ -374,11 +415,30 @@ where
     };
 
     // Serialize request to JSON string for persistence
-    let request_json = serde_json::to_string(&gpt_request)
-        .unwrap_or_else(|e| format!("Failed to serialize request: {e}"));
-    let schema_json = serde_json::to_string(&schema)
-        .unwrap_or_else(|e| format!("Failed to serialize schema: {e}"));
-    let full_prompt = format!("System: {}\n\nUser: {}", system_prompt, user_prompt);
+    let request_json = if options.metadata_only {
+        String::new()
+    } else {
+        serde_json::to_string(&gpt_request)
+            .unwrap_or_else(|e| format!("Failed to serialize request: {e}"))
+    };
+    let schema_json = if options.metadata_only {
+        String::new()
+    } else {
+        serde_json::to_string(&schema)
+            .unwrap_or_else(|e| format!("Failed to serialize schema: {e}"))
+    };
+    let full_prompt = if options.metadata_only {
+        String::new()
+    } else {
+        format!("System: {}\n\nUser: {}", system_prompt, user_prompt)
+    };
+    let diagnostic = |safe: &str, detail: String| {
+        if options.metadata_only {
+            safe.to_owned()
+        } else {
+            detail
+        }
+    };
 
     let resp = client
         .post(&request_url)
@@ -387,7 +447,12 @@ where
         .json(&gpt_request)
         .send()
         .await
-        .map_err(|e| format!("Failed to send request to GPT: {e}"))?;
+        .map_err(|e| {
+            diagnostic(
+                "Private GPT request could not be sent",
+                format!("Failed to send request to GPT: {e}"),
+            )
+        })?;
 
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
@@ -415,14 +480,23 @@ where
     let resolved_log_header = analysis_id
         .map(|id| format!("analysis_id: {}", id))
         .unwrap_or_else(|| "analysis_id: unknown".to_string());
-    info!(
-        target: "work_analyzer",
-        "{} llm_result name={} {} {}",
-        resolved_log_header,
-        display_name.unwrap_or("unknown"),
-        format_text_log_field("prompt", &user_prompt),
-        format_text_log_field("output", &output_text)
-    );
+    if options.metadata_only {
+        info!(
+            target: "work_analyzer",
+            name = display_name.unwrap_or("unknown"), model = %model, %status,
+            input_tokens = token_usage.input_tokens, output_tokens = token_usage.output_tokens,
+            "private_llm_result"
+        );
+    } else {
+        info!(
+            target: "work_analyzer",
+            "{} llm_result name={} {} {}",
+            resolved_log_header,
+            display_name.unwrap_or("unknown"),
+            format_text_log_field("prompt", &user_prompt),
+            format_text_log_field("output", &output_text)
+        );
+    }
     if output_text_nuls_removed > 0 {
         tracing::warn!(
             target: "work_analyzer",
@@ -437,6 +511,13 @@ where
     if env != "bintest" && (analysis_id.is_some() || message_id.is_some() || user_id.is_some()) {
         // Persist the LLM call to database before attempting full parsing
         let pool = db::get_global_pool();
+        let retained = |text: &str| {
+            if options.metadata_only {
+                String::new()
+            } else {
+                text.to_owned()
+            }
+        };
         let new_call = NewLlmCall::new(
             call_status.clone(),
             model,
@@ -445,16 +526,16 @@ where
             schema_json,
             request_json,
             request_url.clone(),
-            body.clone(),
-            output_text.clone(),
+            retained(&body),
+            retained(&output_text),
             token_usage.input_tokens,
             token_usage.reasoning_tokens,
             token_usage.output_tokens,
             estimated_price,
             "USD".to_string(),
             analysis_id,
-            system_prompt,
-            user_prompt,
+            retained(&system_prompt),
+            retained(&user_prompt),
             message_id,
             token_usage.cached_input_tokens,
             user_id,
@@ -473,11 +554,17 @@ where
     }
 
     if !status.is_success() {
+        if options.metadata_only {
+            return Err(format!("Private GPT API error ({status})").into());
+        }
         return Err(format!("GPT API error ({status}): {body}").into());
     }
 
     let json_text = if let Ok(gpt_resp) = serde_json::from_str::<GPTResponse>(&body) {
         if gpt_resp.status != "completed" {
+            if options.metadata_only {
+                return Err("Private GPT response did not complete".into());
+            }
             return Err(format!("GPT response not completed, status={}", gpt_resp.status).into());
         }
         gpt_resp
@@ -498,6 +585,9 @@ where
             .map(|choice| choice.message.content.clone())
             .ok_or_else(|| "No choices[0].message.content found in GPT response".to_string())?
     } else {
+        if options.metadata_only {
+            return Err("Could not parse private GPT response".into());
+        }
         return Err(format!("Failed to parse GPT response body: {}", body).into());
     };
 
@@ -515,11 +605,19 @@ where
     // Si pas de schéma, on parse directement le texte brut comme String.
     // Sinon, on parse comme JSON puis on nettoie les NUL dans tous les champs texte.
     let result: T = if schema.is_none() {
-        serde_json::from_value(Value::String(json_text))
-            .map_err(|e| format!("Failed to deserialize text into target type: {e}"))?
+        serde_json::from_value(Value::String(json_text)).map_err(|e| {
+            diagnostic(
+                "Invalid private GPT text",
+                format!("Failed to deserialize text into target type: {e}"),
+            )
+        })?
     } else {
-        let mut json_value: Value = serde_json::from_str(&json_text)
-            .map_err(|e| format!("Failed to deserialize JSON text into Value: {e}"))?;
+        let mut json_value: Value = serde_json::from_str(&json_text).map_err(|e| {
+            diagnostic(
+                "Invalid private GPT JSON",
+                format!("Failed to deserialize JSON text into Value: {e}"),
+            )
+        })?;
         let removed_nuls_in_json_value = sanitize_json_value_nuls(&mut json_value);
         if removed_nuls_in_json_value > 0 {
             tracing::warn!(
@@ -530,8 +628,12 @@ where
                 removed_nuls_in_json_value
             );
         }
-        serde_json::from_value(json_value)
-            .map_err(|e| format!("Failed to deserialize JSON into target type: {e}"))?
+        serde_json::from_value(json_value).map_err(|e| {
+            diagnostic(
+                "Invalid private GPT output shape",
+                format!("Failed to deserialize JSON into target type: {e}"),
+            )
+        })?
     };
 
     Ok(result)

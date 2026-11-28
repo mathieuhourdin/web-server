@@ -23,7 +23,8 @@ Run the second command manually for the pilot before adding it to cron.
 A nightly crontab example is in [ops/cron/production](../cron/production/writing-atlas.crontab.example).
 A Postgres advisory lock prevents overlap. The ten-minute compute budget
 (overridable via `WRITING_ATLAS_BUDGET_SECONDS`) stops the model job; progress
-is retained after each batch. The worker discovers opted-in accounts itself,
+is retained after each batch. The worker discovers accounts that have opened
+Atlas and still allow AI,
 rotates accounts between batches, and takes newer pending traces first within
 each account. It only re-embeds for an explicit model/recipe revision change,
 not ordinary edits to finalized writing. Very long inputs are sampled across
@@ -46,11 +47,20 @@ Compose file. The `smoke-pilot.sh embed` and `smoke-pilot.sh describe` commands
 use synthetic input, no network and no database, and report peak memory.
 
 `deploy-api-pilot.sh <versioned-tag>` replaces only the API container and
-keeps the preceding image as a local rollback. After the user opts in,
+keeps the preceding image as a local rollback. After the user opens Atlas with AI enabled,
 `run-pilot.sh group` runs a bounded grouping pass and `run-pilot.sh enrich`
 processes pending descriptions. Each helper uses the existing Compose network;
 the DB connection string is inherited from the API without writing a second
 copy to disk. These commands do not install cron entries.
+
+## Hosted titles and summaries
+
+After grouping, run `bash run-hosted-descriptions.sh <user-uuid>` on the VM.
+This uses the deployed API image and its existing OpenAI configuration, checks
+AI acceptance again before sending each request, and logs usage and estimated
+cost without storing the source excerpts or full response in LLM call logs.
+It fills missing descriptions without re-embedding or regrouping traces.
+The separate offline description model is not required for this path.
 
 ## Optional offline titles and summaries
 

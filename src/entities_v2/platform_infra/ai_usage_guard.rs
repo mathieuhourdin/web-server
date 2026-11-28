@@ -1,6 +1,6 @@
 use diesel::prelude::*;
 use diesel::sql_query;
-use diesel::sql_types::{BigInt, Uuid as SqlUuid};
+use diesel::sql_types::{BigInt, Text, Uuid as SqlUuid};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -11,6 +11,8 @@ use crate::entities_v2::{
     user::User,
 };
 
+pub(crate) const ATLAS_DESCRIPTION_CALL_NAME: &str = "Writing Atlas / Group Description";
+
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AiUsageKind {
@@ -20,6 +22,7 @@ pub enum AiUsageKind {
     LandscapeAnalysis,
     WalCompilation,
     WritingThreadCompilation,
+    WritingAtlasDescription,
 }
 
 impl AiUsageKind {
@@ -31,6 +34,7 @@ impl AiUsageKind {
             AiUsageKind::LandscapeAnalysis => "landscape_analysis",
             AiUsageKind::WalCompilation => "wal_compilation",
             AiUsageKind::WritingThreadCompilation => "writing_thread_compilation",
+            AiUsageKind::WritingAtlasDescription => "writing_atlas_description",
         }
     }
 
@@ -42,6 +46,7 @@ impl AiUsageKind {
             AiUsageKind::LandscapeAnalysis => 30,
             AiUsageKind::WalCompilation => 20,
             AiUsageKind::WritingThreadCompilation => 20,
+            AiUsageKind::WritingAtlasDescription => 40,
         }
     }
 }
@@ -90,7 +95,9 @@ pub fn ensure_ai_usage_allowed(
     let event_type = match kind {
         AiUsageKind::Transcription => Some(UsageEventType::AiTranscriptionRequested),
         AiUsageKind::WalCompilation => Some(UsageEventType::AiWalCompilationRequested),
-        AiUsageKind::WritingThreadCompilation => Some(UsageEventType::AiWritingThreadCompilationRequested),
+        AiUsageKind::WritingThreadCompilation => {
+            Some(UsageEventType::AiWritingThreadCompilationRequested)
+        }
         _ => None,
     };
     if let Some(event_type) = event_type {
@@ -106,6 +113,17 @@ fn count_recent_ai_usage(
     pool: &DbPool,
 ) -> Result<i64, PpdcError> {
     let mut conn = pool.get()?;
+
+    if matches!(kind, AiUsageKind::WritingAtlasDescription) {
+        let count = sql_query(
+            "SELECT count(*)::bigint AS value FROM llm_calls WHERE user_id = $1
+             AND display_name = $2 AND created_at >= NOW() - INTERVAL '24 hours'",
+        )
+        .bind::<SqlUuid, _>(user_id)
+        .bind::<Text, _>(ATLAS_DESCRIPTION_CALL_NAME)
+        .get_result::<CountRow>(&mut conn)?;
+        return Ok(count.value);
+    }
 
     let sql = match kind {
         AiUsageKind::MentorQuestion => {
@@ -163,6 +181,7 @@ fn count_recent_ai_usage(
             "SELECT COUNT(*)::bigint AS value FROM usage_events WHERE user_id=$1
                 AND event_type='AI_WRITING_THREAD_COMPILATION_REQUESTED' AND occurred_at>=NOW()-INTERVAL '24 hours'"
         }
+        AiUsageKind::WritingAtlasDescription => unreachable!("counted above"),
         AiUsageKind::WalCompilation => {
             r#"
             SELECT COUNT(*)::bigint AS value
