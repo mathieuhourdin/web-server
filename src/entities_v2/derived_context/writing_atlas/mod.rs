@@ -1,3 +1,4 @@
+mod activity;
 pub mod hosted;
 mod model;
 mod persist;

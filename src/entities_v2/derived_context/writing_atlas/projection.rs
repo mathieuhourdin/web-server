@@ -1,16 +1,19 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use diesel::{
     prelude::*,
-    sql_types::{Array, Float4, Jsonb, Nullable, Text, Timestamp, Timestamptz, Uuid as SqlUuid},
+    sql_types::{Array, Float4, Text, Timestamp, Uuid as SqlUuid},
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::entities_v2::error::{ErrorType, PpdcError};
 
-use super::model::{AtlasGroup, AtlasSnapshot, DIMENSIONS, MAX_CLUSTER_TRACES};
+use super::{
+    model::{AtlasGroup, AtlasSnapshot, DIMENSIONS, MAX_CLUSTER_TRACES},
+    persist,
+};
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,14 +41,6 @@ pub struct ProjectionQuery {
     a: Option<usize>,
     b: Option<usize>,
     c: Option<usize>,
-}
-
-#[derive(QueryableByName)]
-struct SnapshotRow {
-    #[diesel(sql_type = Nullable<Timestamptz>)]
-    generated_at: Option<DateTime<Utc>>,
-    #[diesel(sql_type = Nullable<Jsonb>)]
-    snapshot: Option<serde_json::Value>,
 }
 
 #[derive(QueryableByName)]
@@ -154,22 +149,13 @@ pub(super) fn read(
         .repeatable_read()
         .read_only()
         .run(|conn| {
-            let row = diesel::sql_query(
-            "SELECT a.generated_at, a.snapshot FROM writing_atlases a JOIN users u ON u.id=a.user_id
-             WHERE a.user_id=$1 AND u.ai_features_enabled AND u.ai_features_enabled_by_admin
-               AND u.principal_type='HUMAN' AND u.is_platform_user",
-        )
-        .bind::<SqlUuid, _>(user_id).get_result::<SnapshotRow>(conn).optional()?
-        .ok_or_else(|| error(404, "Writing atlas unavailable"))?;
-            let (Some(generated_at), Some(value)) = (row.generated_at, row.snapshot) else {
-                return Err(conflict("atlas_pending", "Writing atlas is pending"));
-            };
-            if q.snapshot != generated_at {
-                return Err(error(409, "Writing atlas snapshot changed").with_details(
-                    serde_json::json!({"code":"snapshot_changed","generated_at":generated_at}),
-                ));
-            }
-            let snapshot: AtlasSnapshot = serde_json::from_value(value)?;
+            let generated_at = q.snapshot;
+            let (snapshot, _) = persist::snapshot_for_read(
+                conn,
+                user_id,
+                generated_at,
+                matches!(q.layout, Layout::Umap),
+            )?;
             let group_for: HashMap<_, _> = snapshot
                 .groups
                 .iter()
@@ -191,24 +177,6 @@ pub(super) fn read(
         })
 }
 
-fn complete_ids(
-    snapshot: &AtlasSnapshot,
-    group_for: &HashMap<Uuid, usize>,
-) -> Result<Vec<Uuid>, PpdcError> {
-    let ids: HashSet<_> = group_for
-        .keys()
-        .copied()
-        .chain(snapshot.ungrouped_trace_ids.iter().copied())
-        .collect();
-    if ids.len() != snapshot.included_trace_count || ids.len() > MAX_CLUSTER_TRACES as usize {
-        return Err(conflict(
-            "snapshot_refresh_pending",
-            "Writing atlas must refresh before showing all traces",
-        ));
-    }
-    Ok(ids.into_iter().collect())
-}
-
 fn read_umap(
     conn: &mut PgConnection,
     user_id: Uuid,
@@ -223,7 +191,7 @@ fn read_umap(
             conflict("umap_pending", "UMAP is pending for this snapshot")
         }
     })?;
-    let ids = complete_ids(snapshot, group_for)?;
+    let ids = persist::included_trace_ids(snapshot)?;
     let traces = diesel::sql_query(
         "SELECT id, finalized_at FROM writing_atlas_eligible_traces
          WHERE user_id=$1 AND id=ANY($2) ORDER BY finalized_at, id",
@@ -288,7 +256,7 @@ fn read_plane(
     }
     let scope = q.scope.unwrap_or_default();
     let ids: Vec<Uuid> = match scope {
-        Scope::All => complete_ids(snapshot, group_for)?,
+        Scope::All => persist::included_trace_ids(snapshot)?,
         Scope::GroupCenters => group_for.keys().copied().collect(),
         Scope::SelectedGroups => [a, b, c]
             .into_iter()
@@ -404,13 +372,18 @@ fn trace_point(
 }
 
 fn group_point(group: &AtlasGroup, index: usize, x: f64, y: f64, distance: f64) -> Point {
-    let name = group.title.clone().unwrap_or_else(|| {
-        if group.terms.is_empty() {
-            format!("Group {}", index + 1)
-        } else {
-            group.terms.join(" · ")
-        }
-    });
+    let name = group
+        .title
+        .as_ref()
+        .or(group.fallback_title.as_ref())
+        .cloned()
+        .unwrap_or_else(|| {
+            if group.terms.is_empty() {
+                format!("Group {}", index + 1)
+            } else {
+                group.terms.join(" · ")
+            }
+        });
     Point {
         trace_id: None,
         group_index: Some(index),

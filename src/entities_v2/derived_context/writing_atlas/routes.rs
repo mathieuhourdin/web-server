@@ -13,7 +13,8 @@ use crate::{
     },
 };
 
-use super::{persist, projection as layout};
+use super::{activity as analytics, persist, projection as layout};
+pub use analytics::ActivityQuery;
 pub use layout::ProjectionQuery;
 
 pub async fn get(
@@ -42,6 +43,24 @@ pub async fn projection(
     let response = tokio::task::spawn_blocking(move || {
         let mut conn = pool.get()?;
         layout::read(&mut conn, user_id, query)
+    })
+    .await
+    .map_err(|_| unavailable())??;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(response),
+    ))
+}
+
+pub async fn activity(
+    Extension(pool): Extension<DbPool>,
+    Extension(session): Extension<Session>,
+    Query(query): Query<ActivityQuery>,
+) -> Result<impl IntoResponse, PpdcError> {
+    let user_id = session.user_id.ok_or_else(PpdcError::unauthorized)?;
+    let response = tokio::task::spawn_blocking(move || {
+        let mut conn = pool.get()?;
+        analytics::read(&mut conn, user_id, query)
     })
     .await
     .map_err(|_| unavailable())??;

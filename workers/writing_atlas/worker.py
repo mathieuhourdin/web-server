@@ -11,6 +11,7 @@ os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
 import compute
+from group_labels import fallback_titles
 import numpy as np
 
 
@@ -22,6 +23,8 @@ def cluster(rows):
     fit = compute.fit_clusters(reduced_similarity, "leaf", 5, 3)
     corpus_words = compute.keyword_counts(row["title"] for row in rows)
     groups = []
+    centroids = []
+    fine_memberships = []
     residual = compute.residual_groups(fit.labels_, similarity)
     # Keep the original groups and their order, then append recovered groups.
     for labels in (fit.labels_, residual):
@@ -34,6 +37,10 @@ def cluster(rows):
                 "ranked_traces": [{"trace_id": rows[i]["id"], "centrality": score}
                                   for i, score in ranking],
             })
+            centroids.append(vectors[members].mean(axis=0))
+            fine_memberships.append(members)
+    for group, label in zip(groups, fallback_titles(rows, fine_memberships), strict=True):
+        group["fallback_title"] = label
     domains = []
     grouped = set(np.flatnonzero((fit.labels_ >= 0) | (residual >= 0)))
     for members, scores in compute.domain_memberships(reduced, reduced_similarity):
@@ -45,7 +52,11 @@ def cluster(rows):
             "trace_ids": [rows[i]["id"] for i in members],
             "representative_trace_ids": [rows[i]["id"] for i in representatives],
         })
-    return {"groups": groups, "domains": domains}
+    return {
+        "groups": groups,
+        "domains": domains,
+        "group_display_order": compute.group_display_order(centroids),
+    }
 
 
 def umap_layout(rows):

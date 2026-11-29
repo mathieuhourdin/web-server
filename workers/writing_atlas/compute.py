@@ -97,6 +97,22 @@ def reduce_vectors(vectors):
     ))
 
 
+def group_display_order(centroids):
+    """Arrange similar fine groups together without changing their indices."""
+    if len(centroids) < 3:
+        return list(range(len(centroids)))
+
+    from scipy.cluster.hierarchy import leaves_list, linkage
+    from scipy.spatial.distance import squareform
+
+    distances = 1 - cosine_similarity(normalize(centroids))
+    np.fill_diagonal(distances, 0)
+    hierarchy = linkage(squareform(distances, checks=False), method="average", optimal_ordering=True)
+    order = leaves_list(hierarchy).tolist()
+    # Reversing a list preserves every adjacency; choose a deterministic orientation.
+    return order if order[0] < order[-1] else order[::-1]
+
+
 def fit_clusters(similarity, method, min_size, min_samples):
     distances = 1 - similarity
     np.fill_diagonal(distances, 0)

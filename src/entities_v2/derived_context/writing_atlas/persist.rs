@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use diesel::sql_types::{
@@ -8,9 +10,9 @@ use uuid::Uuid;
 
 use super::model::{
     AtlasDescription, AtlasDomain, AtlasResponse, AtlasSnapshot, FINE_GROUPING_REVISION,
-    MAX_CLUSTER_TRACES, MODEL_REVISION,
+    FINE_GROUP_LABEL_REVISION, MAX_CLUSTER_TRACES, MODEL_REVISION,
 };
-use crate::entities_v2::error::PpdcError;
+use crate::entities_v2::error::{ErrorType, PpdcError};
 
 #[derive(QueryableByName)]
 struct IdRow {
@@ -24,6 +26,104 @@ struct SnapshotRow {
     generated_at: Option<DateTime<Utc>>,
     #[diesel(sql_type = Nullable<Jsonb>)]
     snapshot: Option<serde_json::Value>,
+}
+
+#[derive(QueryableByName)]
+struct ScopedSnapshotRow {
+    #[diesel(embed)]
+    snapshot_row: SnapshotRow,
+    #[diesel(sql_type = Text)]
+    timezone: String,
+}
+
+pub(super) fn snapshot_for_read(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    expected: DateTime<Utc>,
+    include_umap: bool,
+) -> Result<(AtlasSnapshot, String), PpdcError> {
+    let row = diesel::sql_query(
+        "SELECT a.generated_at, u.timezone,
+                CASE WHEN $2 THEN a.snapshot ELSE a.snapshot - 'umap' END AS snapshot
+         FROM writing_atlases a JOIN users u ON u.id = a.user_id
+         WHERE a.user_id = $1 AND u.ai_features_enabled AND u.ai_features_enabled_by_admin
+           AND u.principal_type = 'HUMAN' AND u.is_platform_user",
+    )
+    .bind::<SqlUuid, _>(user_id)
+    .bind::<Bool, _>(include_umap)
+    .get_result::<ScopedSnapshotRow>(conn)
+    .optional()?
+    .ok_or_else(|| PpdcError::new(404, ErrorType::ApiError, "Writing atlas unavailable".into()))?;
+    row.into_current(expected)
+}
+
+impl ScopedSnapshotRow {
+    fn into_current(self, expected: DateTime<Utc>) -> Result<(AtlasSnapshot, String), PpdcError> {
+        let (Some(generated_at), Some(value)) =
+            (self.snapshot_row.generated_at, self.snapshot_row.snapshot)
+        else {
+            return Err(snapshot_conflict(
+                "atlas_pending",
+                "Writing atlas is pending",
+            ));
+        };
+        if generated_at != expected {
+            return Err(PpdcError::new(
+                409,
+                ErrorType::ApiError,
+                "Writing atlas snapshot changed".into(),
+            )
+            .with_details(
+                serde_json::json!({"code":"snapshot_changed", "generated_at":generated_at}),
+            ));
+        }
+        Ok((serde_json::from_value(value)?, self.timezone))
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn a_stale_snapshot_reports_the_current_generation() {
+        let current: DateTime<Utc> = "2026-11-29T18:52:22.347265Z".parse().unwrap();
+        let previous = current - chrono::Duration::minutes(1);
+        let row = ScopedSnapshotRow {
+            snapshot_row: SnapshotRow {
+                generated_at: Some(current),
+                snapshot: Some(serde_json::json!({})),
+            },
+            timezone: "UTC".into(),
+        };
+        let error = row.into_current(previous).err().unwrap();
+        assert_eq!(error.status_code, 409);
+        assert_eq!(
+            error.details,
+            Some(serde_json::json!({"code":"snapshot_changed", "generated_at":current}))
+        );
+    }
+}
+
+pub(super) fn snapshot_conflict(code: &str, message: &str) -> PpdcError {
+    PpdcError::new(409, ErrorType::ApiError, message.into())
+        .with_details(serde_json::json!({"code":code}))
+}
+
+pub(super) fn included_trace_ids(snapshot: &AtlasSnapshot) -> Result<Vec<Uuid>, PpdcError> {
+    let ids: HashSet<_> = snapshot
+        .groups
+        .iter()
+        .flat_map(|group| group.trace_ids.iter().copied())
+        .chain(snapshot.ungrouped_trace_ids.iter().copied())
+        .collect();
+    if ids.len() != snapshot.included_trace_count || ids.len() > MAX_CLUSTER_TRACES as usize {
+        return Err(snapshot_conflict(
+            "snapshot_refresh_pending",
+            "Writing atlas must refresh before showing all traces",
+        ));
+    }
+    Ok(ids.into_iter().collect())
 }
 
 #[derive(QueryableByName)]
@@ -55,6 +155,9 @@ pub(super) struct ClusterInput {
     pub id: Uuid,
     #[diesel(sql_type = Text)]
     title: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_excerpt: Option<String>,
     #[diesel(sql_type = Array<Float4>)]
     embedding: Vec<f32>,
     #[diesel(sql_type = BigInt)]
@@ -141,7 +244,9 @@ pub(super) fn next_job(conn: &mut PgConnection) -> QueryResult<Option<Job>> {
                     SELECT 1 FROM jsonb_array_elements(a.snapshot->'groups') AS g
                     WHERE jsonb_typeof(g.value->'ranked_traces') IS DISTINCT FROM 'array'
                 ) OR (a.snapshot IS NOT NULL AND (
-                    NOT (a.snapshot ? 'domains') OR a.snapshot->>'fine_grouping_revision' IS DISTINCT FROM $2
+                    NOT (a.snapshot ? 'domains') OR NOT (a.snapshot ? 'group_display_order')
+                    OR a.snapshot->>'fine_grouping_revision' IS DISTINCT FROM $2
+                    OR a.snapshot->>'fine_group_label_revision' IS DISTINCT FROM $3
                 )) OR EXISTS (
                     SELECT 1 FROM writing_atlas_eligible_traces t
                     WHERE t.user_id = a.user_id AND NOT EXISTS (
@@ -157,6 +262,7 @@ pub(super) fn next_job(conn: &mut PgConnection) -> QueryResult<Option<Job>> {
     )
     .bind::<Text, _>(MODEL_REVISION)
     .bind::<Text, _>(FINE_GROUPING_REVISION)
+    .bind::<Text, _>(FINE_GROUP_LABEL_REVISION)
     .get_result(conn)
     .optional()
 }
@@ -269,7 +375,7 @@ pub(super) fn save_embeddings(
 
 pub(super) fn cluster_inputs(conn: &mut PgConnection, job: &Job) -> QueryResult<Vec<ClusterInput>> {
     // Sample across the whole date range, not just the most recent traces.
-    // Bucket the chronological IDs in SQL; ship vectors only for selected IDs.
+    // Fetch vectors and bounded lexical excerpts only for the selected IDs.
     diesel::sql_query(
         "WITH candidates AS (
             SELECT t.id, t.finalized_at,
@@ -282,7 +388,13 @@ pub(super) fn cluster_inputs(conn: &mut PgConnection, job: &Job) -> QueryResult<
             SELECT DISTINCT ON (position * $5 / total) id, finalized_at, total
             FROM candidates ORDER BY position * $5 / total, position
          )
-         SELECT s.id, left(coalesce(t.title, ''), 256) AS title, e.embedding, s.total
+         SELECT s.id, left(coalesce(t.title, ''), 256) AS title,
+            CASE WHEN char_length(t.content) <= 6000 THEN t.content ELSE
+                left(t.content, 2000) || chr(10)
+                || substring(t.content from char_length(t.content) / 2 - 999 for 2000)
+                || chr(10) || right(t.content, 2000)
+            END AS body_excerpt,
+            e.embedding, s.total
          FROM selected s JOIN traces t ON t.id = s.id JOIN trace_embeddings e ON e.trace_id = s.id
          ORDER BY s.finalized_at, s.id",
     )

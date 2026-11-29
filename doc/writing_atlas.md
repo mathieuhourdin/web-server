@@ -28,7 +28,12 @@ embeddings. Reading an Atlas never computes scores. Groups also have nullable
 excerpts of up to four representative traces per group to GPT-6 Luna via the
 existing OpenAI integration. Embeddings and clustering stay local; request excerpts
 and generated descriptions are not kept in LLM call logs. Titles may arrive after the
-atlas itself; display `terms` as a fallback. The group fields can change
+atlas itself. Display `title`, then `fallback_title`, then `terms`. The nullable
+`fallback_title` is generated locally from repeated words or short phrases in
+bounded excerpts of the group's trace bodies. A trace contributes one vote per
+term; common words are filtered, and trace titles only offer a small boost.
+No excerpt is stored or returned for this step, and it does not call an LLM.
+Older snapshots gain these labels on refresh. The group fields can change
 without changing `generated_at`, which dates the grouping. An ordinary
 regrouping keeps descriptions when the representative trace IDs are unchanged,
 even if the group gained other members. Vectors and source text are not
@@ -39,6 +44,16 @@ closely related communities among their ungrouped traces. It appends only
 communities of at least five traces that are cohesive and distinct from the
 existing groups. Traces can still remain ungrouped. This pass reuses the same
 embeddings and does not change the original groups on the same inputs.
+
+For a list that places similar fine groups near one another, use
+`atlas.group_display_order` (for example, `["g_01", "g_03", "g_02"]`).
+It lists every fine group's `id` once, in display order. The worker uses
+cosine distance between the groups' embedding centers and orders the leaves
+of their similarity hierarchy to reduce jumps between neighbors. This does
+not change membership, group IDs, or the order of `atlas.groups`. Projection
+anchors still use indices into `atlas.groups`, not positions in the display
+order. If the list is empty, fall back to the original array order. Older
+snapshots gain the new field on their next refresh using saved embeddings.
 
 ### Broad domains
 
@@ -88,3 +103,51 @@ return 409 with a `details.code` of `snapshot_changed` (reload the main Atlas),
 `atlas_pending`, `snapshot_refresh_pending`, `umap_pending`, or
 `umap_unavailable`. No embeddings, trace text, or cached UMAP data are added
 to the main Atlas response.
+
+## Activity heatmaps and trends
+
+```http
+GET /me/writing_atlas/activity?snapshot=2026-11-29T18:52:22Z&from=2026-11-02&to=2026-11-15&bucket=week&series=g_01,d_02
+```
+
+`snapshot` is required and must be the exact `generated_at` from the main
+Atlas response. `series` is optional: pass up to 12 distinct comma-separated
+group or domain IDs from that snapshot. Without it, only the overall Atlas
+counts are returned. `bucket` is `day` (default), `week` (starts Monday), or
+`month`. `from` and `to` are inclusive local dates; `to` defaults to today and
+`from` defaults to 89 days before `to`. Pass an optional IANA `timezone` to
+override the account timezone, which falls back to UTC if unset or invalid.
+The range may produce at most 366 buckets. A partial first or last week or
+month only counts traces within `from` and `to`.
+
+```json
+{
+  "generated_at": "2026-11-29T18:52:22Z",
+  "from": "2026-11-02",
+  "to": "2026-11-15",
+  "timezone": "Europe/Paris",
+  "bucket": "week",
+  "buckets": ["2026-11-02", "2026-11-09"],
+  "total_counts": [4, 0],
+  "series": [
+    {"id": "g_01", "kind": "group", "counts": [1, 0]},
+    {"id": "d_02", "kind": "domain", "counts": [3, 0]}
+  ]
+}
+```
+
+Every `counts` array is aligned to `buckets`, including zeroes, and series
+follow request order. Counts use `finalized_at` and classify historical
+traces using **current snapshot membership**. `total_counts` includes
+ungrouped traces and counts each trace once. It covers the saved Atlas sample
+(at most 2,000 traces), not the account's full writing history. A trace may count in several
+individual series, so do not stack them as mutually exclusive categories.
+Use `day` for a calendar heatmap, `week` or `month` for comparing trends.
+Clients can divide a series by `total_counts` on nonempty buckets to compare
+its share of Atlas writing rather than its volume.
+
+The route is private and uses Atlas's existing AI settings. It reads only
+saved memberships and eligible trace dates; no model calls or stored
+aggregates. Invalid dates, timezone, or series IDs return 400. A missing or
+disabled Atlas returns 404. A stale or incomplete snapshot returns 409 with
+`snapshot_changed`, `atlas_pending`, or `snapshot_refresh_pending`.

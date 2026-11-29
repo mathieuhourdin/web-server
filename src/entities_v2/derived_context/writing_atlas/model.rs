@@ -7,6 +7,7 @@ use uuid::Uuid;
 pub(super) const MODEL_REVISION: &str = "BAAI/bge-m3@5617a9f61b028005a4858fdac845db406aefb181/v1";
 pub(super) const DIMENSIONS: usize = 1024;
 pub(super) const FINE_GROUPING_REVISION: &str = "hdbscan+residual-leiden/v1";
+pub(super) const FINE_GROUP_LABEL_REVISION: &str = "body-support/v1";
 pub(super) const MAX_CLUSTER_TRACES: i64 = 2_000;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -18,6 +19,7 @@ pub(super) struct AtlasGroup {
     pub representative_trace_ids: Vec<Uuid>,
     pub ranked_traces: Option<Vec<RankedTrace>>,
     pub title: Option<String>,
+    pub fallback_title: Option<String>,
     pub summary: Option<String>,
 }
 
@@ -79,6 +81,8 @@ pub(super) struct AtlasSnapshot {
     pub umap_attempted: bool,
     pub groups: Vec<AtlasGroup>,
     #[serde(default)]
+    pub group_display_order: Vec<String>,
+    #[serde(default)]
     pub domains: Vec<AtlasDomain>,
 }
 
@@ -93,6 +97,7 @@ impl AtlasSnapshot {
     pub fn stored_value(&self) -> serde_json::Result<serde_json::Value> {
         let mut value = serde_json::to_value(self)?;
         value["fine_grouping_revision"] = serde_json::json!(FINE_GROUPING_REVISION);
+        value["fine_group_label_revision"] = serde_json::json!(FINE_GROUP_LABEL_REVISION);
         value["ungrouped_trace_ids"] = serde_json::to_value(&self.ungrouped_trace_ids)?;
         value["umap"] = serde_json::to_value(&self.umap)?;
         value["umap_attempted"] = serde_json::to_value(self.umap_attempted)?;
@@ -177,18 +182,21 @@ mod tests {
         }))
         .unwrap();
         assert!(group.ranked_traces.is_none());
+        assert!(group.fallback_title.is_none());
         let response = serde_json::to_value(group).unwrap();
         assert_eq!(response["ranked_traces"], json!(null));
         assert_eq!(response["title"], "Existing title");
     }
 
     #[test]
-    fn old_snapshots_are_readable_without_domains() {
+    fn old_snapshots_default_to_no_domains_or_display_order() {
         let snapshot: AtlasSnapshot = serde_json::from_value(json!({
             "model_revision": "existing", "total_trace_count": 1, "included_trace_count": 1,
             "ungrouped_trace_count": 1, "groups": []
         }))
         .unwrap();
-        assert_eq!(snapshot.stored_value().unwrap()["domains"], json!([]));
+        let stored = snapshot.stored_value().unwrap();
+        assert_eq!(stored["domains"], json!([]));
+        assert_eq!(stored["group_display_order"], json!([]));
     }
 }

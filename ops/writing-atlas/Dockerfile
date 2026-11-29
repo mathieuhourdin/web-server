@@ -22,6 +22,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends libpq5 libgomp1
     && rm -rf /var/lib/apt/lists/*
 COPY --from=rust-builder /app/target/release/process_writing_atlas /usr/local/bin/process_writing_atlas
 COPY --from=python-deps /opt/atlas /opt/atlas
-COPY workers/writing_atlas/compute.py workers/writing_atlas/describe.py workers/writing_atlas/worker.py /opt/writing-atlas/
+COPY workers/writing_atlas/compute.py workers/writing_atlas/describe.py workers/writing_atlas/group_labels.py workers/writing_atlas/worker.py /opt/writing-atlas/
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/process_writing_atlas"]

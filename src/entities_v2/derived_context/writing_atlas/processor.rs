@@ -28,6 +28,7 @@ const EMBEDDING_BATCH: i64 = 8;
 struct Clustering {
     groups: Vec<AtlasGroup>,
     domains: Vec<AtlasDomain>,
+    group_display_order: Vec<usize>,
 }
 
 pub struct Options {
@@ -152,10 +153,11 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
             continue;
         }
 
-        let inputs = persist::cluster_inputs(conn, &job)?;
+        let mut inputs = persist::cluster_inputs(conn, &job)?;
         let Clustering {
             mut groups,
             mut domains,
+            group_display_order,
         } = if inputs.len() < 5 {
             Clustering::default()
         } else {
@@ -173,6 +175,7 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
         for (index, group) in groups.iter_mut().enumerate() {
             group.id = Some(format!("g_{:02}", index + 1));
         }
+        let group_display_order = display_group_ids(&groups, &group_display_order)?;
         link_domains(&mut domains, &groups, inputs.iter().map(|row| row.id))?;
         let snapshot = AtlasSnapshot {
             model_revision: MODEL_REVISION.into(),
@@ -193,6 +196,7 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
             umap: None,
             umap_attempted: false,
             groups,
+            group_display_order,
             domains,
         };
         if let Some(generated_at) = persist::publish_snapshot(conn, &job, snapshot)? {
@@ -203,6 +207,10 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
                 && deadline.saturating_duration_since(Instant::now()) < Duration::from_secs(20)
             {
                 break;
+            }
+            // UMAP only needs embeddings; don't send the lexical input twice.
+            for input in &mut inputs {
+                input.body_excerpt = None;
             }
             let points: Option<Vec<UmapPoint>> = if inputs.len() >= 3 {
                 match worker(&mut compute, opts) {
@@ -319,8 +327,33 @@ fn validate_groups(groups: &[AtlasGroup], inputs: &[persist::ClusterInput]) -> R
             group.terms.len() <= 6 && group.terms.iter().all(|term| term.chars().count() <= 64),
             "invalid writing atlas keywords"
         );
+        ensure!(
+            group.fallback_title.as_ref().is_none_or(|label| {
+                (1..=100).contains(&label.trim().chars().count())
+                    && label.chars().all(|c| !c.is_control())
+            }),
+            "invalid writing atlas fallback label"
+        );
     }
     Ok(grouped.len())
+}
+
+fn display_group_ids(groups: &[AtlasGroup], order: &[usize]) -> Result<Vec<String>> {
+    ensure!(
+        order.len() == groups.len(),
+        "incomplete Atlas group display order"
+    );
+    let mut seen = HashSet::with_capacity(order.len());
+    order
+        .iter()
+        .map(|&index| {
+            ensure!(seen.insert(index), "repeated group in Atlas display order");
+            groups
+                .get(index)
+                .and_then(|group| group.id.clone())
+                .context("unknown group in Atlas display order")
+        })
+        .collect()
 }
 
 fn link_domains(
@@ -378,6 +411,23 @@ mod tests {
     use super::*;
     use serde_json::json;
     use uuid::Uuid;
+
+    #[test]
+    fn display_order_maps_a_complete_permutation_of_group_indices_to_ids() {
+        let groups = ["g_01", "g_02"].map(|id| {
+            serde_json::from_value::<AtlasGroup>(json!({
+                "id": id, "trace_ids": [], "terms": [], "representative_trace_ids": [],
+            }))
+            .unwrap()
+        });
+        assert_eq!(
+            display_group_ids(&groups, &[1, 0]).unwrap(),
+            ["g_02", "g_01"]
+        );
+        assert!(display_group_ids(&groups, &[0]).is_err());
+        assert!(display_group_ids(&groups, &[0, 0]).is_err());
+        assert!(display_group_ids(&groups, &[0, 2]).is_err());
+    }
 
     #[test]
     fn domain_links_allow_two_domains_per_group_and_keep_ungrouped_traces() {
