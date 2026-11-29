@@ -3,16 +3,40 @@
 # unloads it while the cheap Rust poller stays up. Exactly one may run per VM
 # (a Postgres advisory lock refuses a second one); grouping stays a nightly
 # one-shot `--group-only` run of the `writing-atlas` service.
+#
+# Self-contained on purpose: `extends: file:` resolves against the project
+# directory (the base Compose file's folder), not this file's folder.
 services:
   writing-atlas-embeddings:
-    extends:
-      file: compose.yml
-      service: writing-atlas
-    profiles: !override ["atlas-embeddings"]
+    profiles: ["atlas-embeddings"]
+    image: hupo-writing-atlas:local
     command: ["--embedding-worker"]
+    cpus: "${WRITING_ATLAS_CPUS:-0.5}"
+    mem_limit: "${WRITING_ATLAS_MEMORY_LIMIT:?Set a measured writing atlas memory limit}"
+    memswap_limit: "${WRITING_ATLAS_MEMORY_LIMIT:?Set a measured writing atlas memory limit}"
+    pids_limit: 128
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
     stop_grace_period: 10s
     environment:
+      DATABASE_URL: "${WRITING_ATLAS_DATABASE_URL:?Set the writing atlas database URL}"
+      PGCONNECT_TIMEOUT: "5"
       WRITING_ATLAS_POLL_SECONDS: "${WRITING_ATLAS_POLL_SECONDS:-20}"
       WRITING_ATLAS_IDLE_UNLOAD_SECONDS: "${WRITING_ATLAS_IDLE_UNLOAD_SECONDS:-900}"
       WRITING_ATLAS_EMBED_TIMEOUT_SECONDS: "${WRITING_ATLAS_EMBED_TIMEOUT_SECONDS:-300}"
+    volumes:
+      - type: bind
+        source: "${WRITING_ATLAS_MODEL_PATH:?Set the path to the pinned BGE-M3 model files}"
+        target: /models/bge-m3
+        read_only: true
+        bind:
+          create_host_path: false
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

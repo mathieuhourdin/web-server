@@ -138,6 +138,15 @@ changing the live DB container. Enable the extension in the application
 database after provisioning. This is an explicit ops step, not an API startup
 migration.
 
+Done on 2026-11-29: the production `db` service runs
+`pgvector/pgvector:pg15-trixie` (PostgreSQL 15.20, Debian trixie, glibc 2.41,
+the same OS base as the previous `postgres:15`, so collations are unchanged)
+on the existing `/mnt/sdb/data` volume, with `vector` 0.8.7. The VM keeps the
+previous compose file as `docker-compose.yml.pre-pgvector` and the
+`postgres:15` image as a rollback. Restore dumps taken since then into a
+pgvector-enabled PostgreSQL 15 image: they contain `CREATE EXTENSION vector`,
+which plain `postgres:15` cannot load.
+
 ## Optional offline titles and summaries
 
 The grouping job publishes usable groups even without a description model.

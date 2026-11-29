@@ -68,6 +68,10 @@ upload. No additional Storage Admin/Viewer rights are needed.
 References: [GCS object upload](https://docs.cloud.google.com/storage/docs/xml-api/put-object-upload)
 and [generation preconditions](https://docs.cloud.google.com/storage/docs/xml-api/reference-headers#xgoogifgenerationmatch).
 
+Since 2026-11-29 the database uses the `vector` extension: restore into
+`pgvector/pgvector:pg15-trixie` (or any PostgreSQL 15 with pgvector), not plain
+`postgres:15`.
+
 The archive must be nonempty and `pg_restore --list` must succeed. This checks its
 structure, not full restorability. Schedule separate periodic restore tests in an
 isolated database without inspecting or logging personal content.
