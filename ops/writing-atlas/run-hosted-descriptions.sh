@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set +x
 set -euo pipefail
-user_id="${1:?Usage: run-hosted-descriptions.sh USER_UUID}"
-[[ "$user_id" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]
+target="${1:?Usage: run-hosted-descriptions.sh USER_UUID|--pending-domains}"
+[[ "$target" == "--pending-domains" || "$target" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]
 base="${WRITING_ATLAS_BASE_COMPOSE:-/home/mathieu/docker-compose.yml}"
 project="${WRITING_ATLAS_COMPOSE_PROJECT:-mathieu}"
 network="${WRITING_ATLAS_NETWORK:-${project}_default}"
@@ -31,4 +31,4 @@ exec docker run --rm --init --network "$network" \
     --security-opt no-new-privileges:true --user 10001:10001 \
     --env HOME=/tmp --env PGCONNECT_TIMEOUT=5 --env ENV=production \
     --env DATABASE_URL --env OPENAI_API_KEY --env WRITING_ATLAS_BUDGET_SECONDS "${provider_env[@]}" \
-    --entrypoint /app/target/release/describe_writing_atlas "$image" "$user_id"
+    --entrypoint /app/target/release/describe_writing_atlas "$image" "$target"

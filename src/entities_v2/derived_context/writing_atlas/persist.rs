@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::model::{
-    AtlasDescription, AtlasResponse, AtlasSnapshot, MAX_CLUSTER_TRACES, MODEL_REVISION,
+    AtlasDescription, AtlasDomain, AtlasResponse, AtlasSnapshot, MAX_CLUSTER_TRACES, MODEL_REVISION,
 };
 use crate::entities_v2::error::PpdcError;
 
@@ -139,7 +139,7 @@ pub(super) fn next_job(conn: &mut PgConnection) -> QueryResult<Option<Job>> {
                 AND (a.dirty OR (a.snapshot IS NOT NULL AND NOT (a.snapshot @> '{\"umap_attempted\": true}'::jsonb)) OR EXISTS (
                     SELECT 1 FROM jsonb_array_elements(a.snapshot->'groups') AS g
                     WHERE jsonb_typeof(g.value->'ranked_traces') IS DISTINCT FROM 'array'
-                ) OR EXISTS (
+                ) OR (a.snapshot IS NOT NULL AND NOT (a.snapshot ? 'domains')) OR EXISTS (
                     SELECT 1 FROM writing_atlas_eligible_traces t
                     WHERE t.user_id = a.user_id AND NOT EXISTS (
                         SELECT 1 FROM trace_embeddings e WHERE e.trace_id = t.id AND e.model_revision = $1
@@ -347,7 +347,7 @@ pub(super) struct DescriptionJob {
     pub representative_trace_ids: Vec<Uuid>,
 }
 
-#[derive(QueryableByName, Serialize, Deserialize)]
+#[derive(Clone, QueryableByName, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct DescriptionInput {
     #[diesel(sql_type = Text)]
@@ -384,8 +384,43 @@ pub(super) fn description_inputs(
     conn: &mut PgConnection,
     job: &DescriptionJob,
 ) -> QueryResult<Vec<DescriptionInput>> {
+    Ok(description_sources(
+        conn,
+        &job.scope(),
+        job.generated_at,
+        &job.representative_trace_ids,
+    )?
+    .into_iter()
+    .map(|row| row.input)
+    .collect())
+}
+
+impl DescriptionJob {
+    fn scope(&self) -> Job {
+        Job {
+            user_id: self.user_id,
+            enrollment_id: self.enrollment_id,
+            revision: self.revision,
+        }
+    }
+}
+
+#[derive(QueryableByName)]
+pub(super) struct DescriptionSource {
+    #[diesel(sql_type = SqlUuid)]
+    pub id: Uuid,
+    #[diesel(embed)]
+    pub input: DescriptionInput,
+}
+
+pub(super) fn description_sources(
+    conn: &mut PgConnection,
+    scope: &Job,
+    generated_at: DateTime<Utc>,
+    trace_ids: &[Uuid],
+) -> QueryResult<Vec<DescriptionSource>> {
     diesel::sql_query(
-        "SELECT left(coalesce(t.title, ''), 256) AS title,
+        "SELECT t.id, left(coalesce(t.title, ''), 256) AS title,
             CASE WHEN char_length(t.content) > 1400 THEN
                 left(t.content, 900) || chr(10) || '[…]' || chr(10) || right(t.content, 480)
             ELSE t.content END AS excerpt
@@ -397,11 +432,11 @@ pub(super) fn description_inputs(
            AND u.principal_type = 'HUMAN' AND u.is_platform_user
          ORDER BY t.finalized_at, t.id",
     )
-    .bind::<SqlUuid, _>(job.user_id)
-    .bind::<SqlUuid, _>(job.enrollment_id)
-    .bind::<BigInt, _>(job.revision)
-    .bind::<Timestamptz, _>(job.generated_at)
-    .bind::<Array<SqlUuid>, _>(&job.representative_trace_ids)
+    .bind::<SqlUuid, _>(scope.user_id)
+    .bind::<SqlUuid, _>(scope.enrollment_id)
+    .bind::<BigInt, _>(scope.revision)
+    .bind::<Timestamptz, _>(generated_at)
+    .bind::<Array<SqlUuid>, _>(trace_ids)
     .load(conn)
 }
 
@@ -428,6 +463,71 @@ pub(super) fn save_description(
     .bind::<BigInt, _>(job.revision)
     .bind::<Timestamptz, _>(job.generated_at)
     .bind::<Array<Text>, _>(vec!["groups".to_owned(), job.group_index.to_string()])
+    .bind::<Jsonb, _>(update)
+    .execute(conn)?;
+    Ok(updated != 0)
+}
+
+#[derive(QueryableByName)]
+pub(super) struct DomainDescriptionJob {
+    #[diesel(embed)]
+    pub scope: Job,
+    #[diesel(sql_type = Timestamptz)]
+    pub generated_at: DateTime<Utc>,
+    #[diesel(sql_type = Jsonb)]
+    pub domains: serde_json::Value,
+    #[diesel(sql_type = Jsonb)]
+    pub group_titles: serde_json::Value,
+}
+
+pub(super) fn pending_domain_descriptions(
+    conn: &mut PgConnection,
+    user_id: Option<Uuid>,
+    limit: i64,
+) -> QueryResult<Vec<DomainDescriptionJob>> {
+    diesel::sql_query(
+        "SELECT a.user_id, a.enrollment_id, a.revision, a.generated_at,
+            a.snapshot->'domains' AS domains, coalesce((
+                SELECT jsonb_object_agg(g->>'id', g->>'title')
+                FROM jsonb_array_elements(a.snapshot->'groups') AS g
+                WHERE g->>'id' IS NOT NULL AND g->>'title' IS NOT NULL
+            ), '{}'::jsonb) AS group_titles
+         FROM writing_atlases a JOIN users u ON u.id = a.user_id
+         WHERE a.generated_at IS NOT NULL AND u.ai_features_enabled AND u.ai_features_enabled_by_admin
+           AND u.principal_type = 'HUMAN' AND u.is_platform_user
+           AND ($1 IS NULL OR a.user_id = $1)
+           AND coalesce((a.snapshot->>'domain_description_retry_after')::timestamptz, '-infinity') <= now()
+           AND EXISTS (SELECT 1 FROM jsonb_array_elements(a.snapshot->'domains') AS d
+                       WHERE d->>'title' IS NULL OR d->>'summary' IS NULL)
+         ORDER BY a.generated_at, a.user_id LIMIT $2",
+    )
+    .bind::<Nullable<SqlUuid>, _>(user_id)
+    .bind::<BigInt, _>(limit)
+    .load(conn)
+}
+
+pub(super) fn save_domain_descriptions(
+    conn: &mut PgConnection,
+    scope: &Job,
+    generated_at: DateTime<Utc>,
+    domains: Option<&[AtlasDomain]>,
+) -> anyhow::Result<bool> {
+    let update = match domains {
+        Some(domains) => serde_json::json!({"domains": domains}),
+        None => {
+            serde_json::json!({"domain_description_retry_after": Utc::now() + chrono::Duration::hours(24)})
+        }
+    };
+    // Match the source snapshot; a stale response must not restore derived text after removal.
+    let updated = diesel::sql_query(
+        "UPDATE writing_atlases SET snapshot = snapshot || $5
+         WHERE user_id = $1 AND enrollment_id = $2 AND revision = $3 AND generated_at = $4
+           AND snapshot ? 'domains'",
+    )
+    .bind::<SqlUuid, _>(scope.user_id)
+    .bind::<SqlUuid, _>(scope.enrollment_id)
+    .bind::<BigInt, _>(scope.revision)
+    .bind::<Timestamptz, _>(generated_at)
     .bind::<Jsonb, _>(update)
     .execute(conn)?;
     Ok(updated != 0)

@@ -4,8 +4,9 @@ from collections import Counter
 import re
 
 import numpy as np
-from sklearn.cluster import HDBSCAN
+from sklearn.cluster import HDBSCAN, KMeans
 from sklearn.decomposition import PCA
+from sklearn.metrics import silhouette_score
 from sklearn.preprocessing import normalize
 
 MODEL_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
@@ -128,3 +129,55 @@ def distinctive_terms(group_words, corpus_words, corpus_size):
     return sorted((word for word, n in group_words.items() if n >= 2), key=lambda word: (
         -group_words[word] * np.log((corpus_size + 1) / (corpus_words[word] + 1)), word,
     ))[:6]
+
+
+def domain_memberships(reduced, similarity):
+    """Find macro centers first, then assign only sufficiently close traces."""
+    count = len(reduced)
+    if count < 30:
+        return []
+    distances = 1 - similarity
+    np.fill_diagonal(distances, 0)
+    max_domains = min(6, max(2, count // 20))
+    candidates = []
+    for k in range(min(4, max_domains), max_domains + 1):
+        fit = KMeans(n_clusters=k, n_init=8, random_state=42).fit(reduced)
+        sizes = np.bincount(fit.labels_, minlength=k)
+        if int(sizes.min()) < max(8, count * .045):
+            continue
+        separation = silhouette_score(distances, fit.labels_, metric="precomputed")
+        if separation >= .06:
+            candidates.append((separation, normalize(fit.cluster_centers_)))
+    if not candidates:
+        return []
+    best = max(score for score, _ in candidates)
+    # Prefer a simpler layout if the extra split barely improves separation.
+    centers = next(centers for score, centers in candidates if score >= best - .008)
+    scores = reduced @ centers.T
+    order = np.argsort(-scores, axis=1, kind="stable")
+    primary, secondary = order[:, 0], order[:, 1]
+    best_score = scores[np.arange(count), primary]
+    second_score = scores[np.arange(count), secondary]
+    with_secondary = (second_score >= .32) & ((best_score - second_score) <= .075)
+    domains = []
+    for label in range(len(centers)):
+        core = (primary == label) & (best_score >= .25)
+        if int(core.sum()) < max(8, count * .045):
+            continue
+        members = np.flatnonzero(core | ((secondary == label) & with_secondary))
+        domains.append((members, scores[:, label]))
+    return sorted(domains, key=lambda domain: (-len(domain[0]), int(domain[0][0])))
+
+
+def domain_representatives(members, scores, similarity, grouped):
+    ranking = sorted(members, key=lambda i: (-scores[i], i))
+    # Choose from the stronger matches, balancing affinity with varied evidence.
+    pool = ranking[:max(4, (len(ranking) + 1) // 2)]
+    selected = [pool.pop(0)]
+    while pool and len(selected) < 4:
+        outside = [i for i in pool if i not in grouped]
+        candidates = outside if outside and all(i in grouped for i in selected) else pool
+        best = max(candidates, key=lambda i: scores[i] - .45 * max(similarity[i, j] for j in selected))
+        selected.append(best)
+        pool.remove(best)
+    return selected

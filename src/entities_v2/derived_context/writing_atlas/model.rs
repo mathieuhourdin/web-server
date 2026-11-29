@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -10,12 +10,32 @@ pub(super) const MAX_CLUSTER_TRACES: i64 = 2_000;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct AtlasGroup {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub terms: Vec<String>,
     pub trace_ids: Vec<Uuid>,
     pub representative_trace_ids: Vec<Uuid>,
     pub ranked_traces: Option<Vec<RankedTrace>>,
     pub title: Option<String>,
     pub summary: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct AtlasDomain {
+    pub id: String,
+    pub terms: Vec<String>,
+    pub trace_ids: Vec<Uuid>,
+    pub representative_trace_ids: Vec<Uuid>,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub related_groups: Vec<DomainGroupLink>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct DomainGroupLink {
+    pub group_id: String,
+    pub shared_trace_count: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -57,6 +77,8 @@ pub(super) struct AtlasSnapshot {
     #[serde(default, skip_serializing)]
     pub umap_attempted: bool,
     pub groups: Vec<AtlasGroup>,
+    #[serde(default)]
+    pub domains: Vec<AtlasDomain>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -97,6 +119,37 @@ impl AtlasSnapshot {
                 group.summary = Some(summary.clone());
             }
         }
+        let mut reused = HashSet::new();
+        for domain in &mut self.domains {
+            let members: HashSet<_> = domain.trace_ids.iter().collect();
+            let previous = previous.domains.iter().enumerate().find(|(index, old)| {
+                if reused.contains(index) || old.title.is_none() || old.summary.is_none() {
+                    return false;
+                }
+                let evidence = old
+                    .representative_trace_ids
+                    .iter()
+                    .filter(|id| domain.representative_trace_ids.contains(id))
+                    .count();
+                let shared = old
+                    .trace_ids
+                    .iter()
+                    .filter(|id| members.contains(id))
+                    .count();
+                // Don't rename a domain for small changes in membership or its representative set.
+                evidence * 2
+                    >= old
+                        .representative_trace_ids
+                        .len()
+                        .max(domain.representative_trace_ids.len())
+                    && shared * 5 >= 4 * (members.len() + old.trace_ids.len() - shared)
+            });
+            if let Some((index, previous)) = previous {
+                reused.insert(index);
+                domain.title.clone_from(&previous.title);
+                domain.summary.clone_from(&previous.summary);
+            }
+        }
     }
 }
 
@@ -109,7 +162,7 @@ pub struct AtlasResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::AtlasGroup;
+    use super::{AtlasGroup, AtlasSnapshot};
     use serde_json::json;
 
     #[test]
@@ -125,5 +178,15 @@ mod tests {
         let response = serde_json::to_value(group).unwrap();
         assert_eq!(response["ranked_traces"], json!(null));
         assert_eq!(response["title"], "Existing title");
+    }
+
+    #[test]
+    fn old_snapshots_are_readable_without_domains() {
+        let snapshot: AtlasSnapshot = serde_json::from_value(json!({
+            "model_revision": "existing", "total_trace_count": 1, "included_trace_count": 1,
+            "ungrouped_trace_count": 1, "groups": []
+        }))
+        .unwrap();
+        assert_eq!(snapshot.stored_value().unwrap()["domains"], json!([]));
     }
 }

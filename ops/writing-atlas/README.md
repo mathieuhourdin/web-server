@@ -62,6 +62,12 @@ cost without storing the source excerpts or full response in LLM call logs.
 It fills missing descriptions without re-embedding or regrouping traces.
 The separate offline description model is not required for this path.
 
+The same helper with `--pending-domains` names up to eight pending accounts'
+domain batches per run. Install the hosted line from
+[`writing-atlas.crontab.example`](../cron/production/writing-atlas.crontab.example)
+after updating both the grouping worker and API images. Older snapshots
+get domains on the next grouping pass using their existing embeddings.
+
 ## Optional offline titles and summaries
 
 The grouping job publishes usable groups even without a description model.

@@ -34,6 +34,27 @@ regrouping keeps descriptions when the representative trace IDs are unchanged,
 even if the group gained other members. Vectors and source text are not
 returned.
 
+### Broad domains
+
+The same `atlas` also contains `domains` (an empty array on older snapshots or
+when no meaningful domains emerge). Domains are discovered from all traces
+included in the snapshot, not just traces in fine groups. A trace may belong to
+zero, one, or two domains; the existing `ungrouped_trace_count` still refers to
+fine groups only. Each domain has `id`, `terms`, `trace_ids`,
+`representative_trace_ids`, nullable `title` and `summary`, and `related_groups`:
+
+```json
+{"id":"d_02","related_groups":[{"group_id":"g_07","shared_trace_count":12}]}
+```
+
+Links use each fine group's new `id` field and are kept when at least two of
+its traces, and at least a third of the group, belong to the domain. Groups
+can be linked to multiple domains. IDs are only valid within the snapshot
+identified by `generated_at`. Hosted naming uses a single call for an
+account's pending domains, using diverse representative excerpts and related
+group titles when available. Membership and links are usable while titles are
+pending; use `terms` for a fallback. No client action or new endpoint is needed.
+
 ## Projection
 
 `GET /me/writing_atlas/projection` requires `snapshot=<generated_at>` (RFC 3339,

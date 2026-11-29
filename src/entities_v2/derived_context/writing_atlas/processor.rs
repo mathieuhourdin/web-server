@@ -1,8 +1,13 @@
-use std::{collections::HashSet, path::PathBuf, process::Stdio, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    process::Stdio,
+    time::Duration,
+};
 
 use anyhow::{bail, ensure, Context, Result};
 use diesel::{connection::SimpleConnection, PgConnection};
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdout, Command},
@@ -10,11 +15,20 @@ use tokio::{
 };
 
 use super::{
-    model::{AtlasDescription, AtlasGroup, AtlasSnapshot, UmapPoint, DIMENSIONS, MODEL_REVISION},
+    model::{
+        AtlasDescription, AtlasDomain, AtlasGroup, AtlasSnapshot, DomainGroupLink, UmapPoint,
+        DIMENSIONS, MODEL_REVISION,
+    },
     persist,
 };
 
 const EMBEDDING_BATCH: i64 = 8;
+
+#[derive(Default, Deserialize)]
+struct Clustering {
+    groups: Vec<AtlasGroup>,
+    domains: Vec<AtlasDomain>,
+}
 
 pub struct Options {
     pub budget: Duration,
@@ -139,8 +153,11 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
         }
 
         let inputs = persist::cluster_inputs(conn, &job)?;
-        let groups: Vec<AtlasGroup> = if inputs.len() < 5 {
-            Vec::new()
+        let Clustering {
+            mut groups,
+            mut domains,
+        } = if inputs.len() < 5 {
+            Clustering::default()
         } else {
             let Ok(result) = timeout_at(
                 deadline,
@@ -153,6 +170,10 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
             result?
         };
         let grouped = validate_groups(&groups, &inputs)?;
+        for (index, group) in groups.iter_mut().enumerate() {
+            group.id = Some(format!("g_{:02}", index + 1));
+        }
+        link_domains(&mut domains, &groups, inputs.iter().map(|row| row.id))?;
         let snapshot = AtlasSnapshot {
             model_revision: MODEL_REVISION.into(),
             total_trace_count: inputs.first().map_or(0, |entry| entry.total),
@@ -172,6 +193,7 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
             umap: None,
             umap_attempted: false,
             groups,
+            domains,
         };
         if let Some(generated_at) = persist::publish_snapshot(conn, &job, snapshot)? {
             published += 1;
@@ -299,4 +321,90 @@ fn validate_groups(groups: &[AtlasGroup], inputs: &[persist::ClusterInput]) -> R
         );
     }
     Ok(grouped.len())
+}
+
+fn link_domains(
+    domains: &mut [AtlasDomain],
+    groups: &[AtlasGroup],
+    eligible: impl IntoIterator<Item = uuid::Uuid>,
+) -> Result<()> {
+    ensure!(domains.len() <= 6, "too many writing atlas domains");
+    let eligible: HashSet<_> = eligible.into_iter().collect();
+    let mut memberships = HashMap::<_, usize>::new();
+    for (index, domain) in domains.iter_mut().enumerate() {
+        let members: HashSet<_> = domain.trace_ids.iter().copied().collect();
+        let representatives: HashSet<_> = domain.representative_trace_ids.iter().copied().collect();
+        ensure!(
+            domain.id == format!("d_{:02}", index + 1)
+                && members.len() >= 8
+                && members.len() == domain.trace_ids.len()
+                && (1..=4).contains(&representatives.len())
+                && representatives.len() == domain.representative_trace_ids.len()
+                && representatives.is_subset(&members)
+                && domain.terms.len() <= 6
+                && domain.terms.iter().all(|term| term.chars().count() <= 64)
+                && members.iter().all(|id| {
+                    let count = memberships.entry(*id).or_default();
+                    *count += 1;
+                    *count <= 2 && eligible.contains(id)
+                }),
+            "invalid writing atlas domain membership"
+        );
+        domain.related_groups = groups
+            .iter()
+            .filter_map(|group| {
+                let count = group
+                    .trace_ids
+                    .iter()
+                    .filter(|id| members.contains(id))
+                    .count();
+                (count >= 2 && count * 3 >= group.trace_ids.len()).then(|| DomainGroupLink {
+                    group_id: group.id.clone().expect("group IDs assigned before linking"),
+                    shared_trace_count: count,
+                })
+            })
+            .collect();
+        domain.related_groups.sort_by(|a, b| {
+            b.shared_trace_count
+                .cmp(&a.shared_trace_count)
+                .then_with(|| a.group_id.cmp(&b.group_id))
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    #[test]
+    fn domain_links_allow_two_domains_per_group_and_keep_ungrouped_traces() {
+        let eligible: Vec<_> = (1..=16).map(Uuid::from_u128).collect();
+        let groups = serde_json::from_value::<Vec<AtlasGroup>>(json!([
+            {"id": "g_01", "trace_ids": &eligible[..6], "terms": [], "representative_trace_ids": []},
+            {"id": "g_02", "trace_ids": &eligible[6..12], "terms": [], "representative_trace_ids": []}
+        ])).unwrap();
+        let overlapping = [&eligible[3..7], &eligible[12..]].concat();
+        let mut domains = serde_json::from_value::<Vec<AtlasDomain>>(json!([
+            {"id": "d_01", "trace_ids": &eligible[..8], "terms": [], "representative_trace_ids": &eligible[..1]},
+            {"id": "d_02", "trace_ids": overlapping, "terms": [], "representative_trace_ids": &eligible[12..13]}
+        ])).unwrap();
+        link_domains(&mut domains, &groups, eligible.iter().copied()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&domains[0].related_groups).unwrap(),
+            json!([
+                {"group_id": "g_01", "shared_trace_count": 6},
+                {"group_id": "g_02", "shared_trace_count": 2}
+            ])
+        );
+        assert_eq!(
+            serde_json::to_value(&domains[1].related_groups).unwrap(),
+            json!([
+                {"group_id": "g_01", "shared_trace_count": 3}
+            ])
+        );
+        assert!(domains[1].trace_ids.contains(&eligible[15]));
+    }
 }

@@ -7,21 +7,21 @@ use web_server::{db, entities_v2::derived_context::writing_atlas::hosted};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    const USAGE: &str = "usage: describe_writing_atlas USER_UUID|--pending-domains|--compare";
     let mut args = env::args().skip(1);
-    let target = args
-        .next()
-        .context("usage: describe_writing_atlas USER_UUID|--compare")?;
-    ensure!(
-        args.next().is_none(),
-        "usage: describe_writing_atlas USER_UUID|--compare"
-    );
+    let target = args.next().context(USAGE)?;
+    ensure!(args.next().is_none(), "{USAGE}");
     if target == "--compare" {
         let excerpt_data = serde_json::from_reader(std::io::stdin())
             .map_err(|_| anyhow::anyhow!("Invalid comparison input"))?;
         println!("{}", hosted::compare_once(excerpt_data).await?);
         return Ok(());
     }
-    let user_id = Uuid::parse_str(&target).context("invalid target UUID")?;
+    let user_id = if target == "--pending-domains" {
+        None
+    } else {
+        Some(Uuid::parse_str(&target).context("invalid target UUID")?)
+    };
     let seconds = env::var("WRITING_ATLAS_BUDGET_SECONDS")
         .unwrap_or_else(|_| "600".into())
         .parse::<u64>()

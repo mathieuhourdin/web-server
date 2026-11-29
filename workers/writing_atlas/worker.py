@@ -17,8 +17,9 @@ import numpy as np
 def cluster(rows):
     vectors = np.asarray([row["embedding"] for row in rows], dtype=np.float64)
     similarity = compute.cosine_similarity(vectors)
-    fit = compute.fit_clusters(compute.cosine_similarity(compute.reduce_vectors(vectors)),
-                               "leaf", 5, 3)
+    reduced = compute.reduce_vectors(vectors)
+    reduced_similarity = compute.cosine_similarity(reduced)
+    fit = compute.fit_clusters(reduced_similarity, "leaf", 5, 3)
     corpus_words = compute.keyword_counts(row["title"] for row in rows)
     groups = []
     for _, members, ranking, _ in compute.members_and_rankings(fit.labels_, similarity):
@@ -30,7 +31,18 @@ def cluster(rows):
             "ranked_traces": [{"trace_id": rows[i]["id"], "centrality": score}
                               for i, score in ranking],
         })
-    return groups
+    domains = []
+    grouped = set(np.flatnonzero(fit.labels_ >= 0))
+    for members, scores in compute.domain_memberships(reduced, reduced_similarity):
+        terms = compute.keyword_counts(rows[i]["title"] for i in members)
+        representatives = compute.domain_representatives(members, scores, similarity, grouped)
+        domains.append({
+            "id": f"d_{len(domains) + 1:02}",
+            "terms": compute.distinctive_terms(terms, corpus_words, len(rows)),
+            "trace_ids": [rows[i]["id"] for i in members],
+            "representative_trace_ids": [rows[i]["id"] for i in representatives],
+        })
+    return {"groups": groups, "domains": domains}
 
 
 def umap_layout(rows):
