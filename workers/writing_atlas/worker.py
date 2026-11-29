@@ -22,17 +22,20 @@ def cluster(rows):
     fit = compute.fit_clusters(reduced_similarity, "leaf", 5, 3)
     corpus_words = compute.keyword_counts(row["title"] for row in rows)
     groups = []
-    for _, members, ranking, _ in compute.members_and_rankings(fit.labels_, similarity):
-        terms = compute.keyword_counts(rows[i]["title"] for i in members)
-        groups.append({
-            "terms": compute.distinctive_terms(terms, corpus_words, len(rows)),
-            "trace_ids": [rows[i]["id"] for i in members],
-            "representative_trace_ids": [rows[i]["id"] for i, _ in ranking[:4]],
-            "ranked_traces": [{"trace_id": rows[i]["id"], "centrality": score}
-                              for i, score in ranking],
-        })
+    residual = compute.residual_groups(fit.labels_, similarity)
+    # Keep the original groups and their order, then append recovered groups.
+    for labels in (fit.labels_, residual):
+        for _, members, ranking, _ in compute.members_and_rankings(labels, similarity):
+            terms = compute.keyword_counts(rows[i]["title"] for i in members)
+            groups.append({
+                "terms": compute.distinctive_terms(terms, corpus_words, len(rows)),
+                "trace_ids": [rows[i]["id"] for i in members],
+                "representative_trace_ids": [rows[i]["id"] for i, _ in ranking[:4]],
+                "ranked_traces": [{"trace_id": rows[i]["id"], "centrality": score}
+                                  for i, score in ranking],
+            })
     domains = []
-    grouped = set(np.flatnonzero(fit.labels_ >= 0))
+    grouped = set(np.flatnonzero((fit.labels_ >= 0) | (residual >= 0)))
     for members, scores in compute.domain_memberships(reduced, reduced_similarity):
         terms = compute.keyword_counts(rows[i]["title"] for i in members)
         representatives = compute.domain_representatives(members, scores, similarity, grouped)

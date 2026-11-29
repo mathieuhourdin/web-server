@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 pub(super) const MODEL_REVISION: &str = "BAAI/bge-m3@5617a9f61b028005a4858fdac845db406aefb181/v1";
 pub(super) const DIMENSIONS: usize = 1024;
+pub(super) const FINE_GROUPING_REVISION: &str = "hdbscan+residual-leiden/v1";
 pub(super) const MAX_CLUSTER_TRACES: i64 = 2_000;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -91,6 +92,7 @@ pub(super) struct UmapPoint {
 impl AtlasSnapshot {
     pub fn stored_value(&self) -> serde_json::Result<serde_json::Value> {
         let mut value = serde_json::to_value(self)?;
+        value["fine_grouping_revision"] = serde_json::json!(FINE_GROUPING_REVISION);
         value["ungrouped_trace_ids"] = serde_json::to_value(&self.ungrouped_trace_ids)?;
         value["umap"] = serde_json::to_value(&self.umap)?;
         value["umap_attempted"] = serde_json::to_value(self.umap_attempted)?;

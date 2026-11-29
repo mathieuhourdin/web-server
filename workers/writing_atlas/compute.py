@@ -1,6 +1,7 @@
 """Local model and clustering primitives shared by the job and playground."""
 
 from collections import Counter
+import random
 import re
 
 import numpy as np
@@ -115,6 +116,51 @@ def members_and_rankings(labels, similarity):
         order = np.argsort(-scores, kind="stable")
         ranking = [(members[i], float(scores[i])) for i in order]
         yield label, members, ranking, pair_similarity
+
+
+def residual_groups(labels, similarity):
+    """Find cohesive communities without changing an existing fine group."""
+    remaining = np.flatnonzero(labels < 0)
+    core = [np.flatnonzero(labels == label) for label in np.unique(labels) if label >= 0]
+    residual = np.full(len(labels), -1, dtype=int)
+    if not core or len(remaining) < 5:
+        return residual
+
+    import igraph as ig
+
+    def cohesion(members):
+        pair = similarity[np.ix_(members, members)]
+        return (pair.sum() - np.trace(pair)) / (len(members) * (len(members) - 1))
+
+    # Calibrate conservatively against this Atlas's existing groups.
+    cutoff = np.quantile([cohesion(members) for members in core], .25)
+    remaining_sim = similarity[np.ix_(remaining, remaining)]
+    off_diagonal = remaining_sim.copy()
+    np.fill_diagonal(off_diagonal, -np.inf)
+    neighbors = np.argsort(-off_diagonal, axis=1, kind="stable")[:, :12]
+    adjacent = np.zeros(remaining_sim.shape, dtype=bool)
+    adjacent[np.arange(len(remaining))[:, None], neighbors] = True
+    source, target = np.nonzero(np.triu(adjacent & adjacent.T, k=1))
+    if not len(source):
+        return residual
+    graph = ig.Graph(n=len(remaining), edges=list(zip(source.tolist(), target.tolist())))
+    ig.set_random_number_generator(random.Random(42))
+    partition = graph.community_leiden(
+        objective_function="CPM", resolution=.075,
+        weights=remaining_sim[source, target].clip(min=0).tolist(), n_iterations=-1,
+    )
+    for index, community in enumerate(partition):
+        if len(community) < 5:
+            continue
+        members = remaining[community]
+        score = cohesion(members)
+        if score < cutoff:
+            continue
+        closest_core = max(similarity[np.ix_(members, group)].mean() for group in core)
+        # Don't add a separate group if it is nearly as close to an existing one.
+        if score - closest_core >= .015:
+            residual[members] = index
+    return residual
 
 
 def keyword_counts(texts):

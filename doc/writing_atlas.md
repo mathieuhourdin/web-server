@@ -34,6 +34,12 @@ regrouping keeps descriptions when the representative trace IDs are unchanged,
 even if the group gained other members. Vectors and source text are not
 returned.
 
+Fine grouping first builds the original density-based groups, then looks for
+closely related communities among their ungrouped traces. It appends only
+communities of at least five traces that are cohesive and distinct from the
+existing groups. Traces can still remain ungrouped. This pass reuses the same
+embeddings and does not change the original groups on the same inputs.
+
 ### Broad domains
 
 The same `atlas` also contains `domains` (an empty array on older snapshots or

@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::model::{
-    AtlasDescription, AtlasDomain, AtlasResponse, AtlasSnapshot, MAX_CLUSTER_TRACES, MODEL_REVISION,
+    AtlasDescription, AtlasDomain, AtlasResponse, AtlasSnapshot, FINE_GROUPING_REVISION,
+    MAX_CLUSTER_TRACES, MODEL_REVISION,
 };
 use crate::entities_v2::error::PpdcError;
 
@@ -139,7 +140,9 @@ pub(super) fn next_job(conn: &mut PgConnection) -> QueryResult<Option<Job>> {
                 AND (a.dirty OR (a.snapshot IS NOT NULL AND NOT (a.snapshot @> '{\"umap_attempted\": true}'::jsonb)) OR EXISTS (
                     SELECT 1 FROM jsonb_array_elements(a.snapshot->'groups') AS g
                     WHERE jsonb_typeof(g.value->'ranked_traces') IS DISTINCT FROM 'array'
-                ) OR (a.snapshot IS NOT NULL AND NOT (a.snapshot ? 'domains')) OR EXISTS (
+                ) OR (a.snapshot IS NOT NULL AND (
+                    NOT (a.snapshot ? 'domains') OR a.snapshot->>'fine_grouping_revision' IS DISTINCT FROM $2
+                )) OR EXISTS (
                     SELECT 1 FROM writing_atlas_eligible_traces t
                     WHERE t.user_id = a.user_id AND NOT EXISTS (
                         SELECT 1 FROM trace_embeddings e WHERE e.trace_id = t.id AND e.model_revision = $1
@@ -153,6 +156,7 @@ pub(super) fn next_job(conn: &mut PgConnection) -> QueryResult<Option<Job>> {
          RETURNING a.user_id, a.enrollment_id, a.revision",
     )
     .bind::<Text, _>(MODEL_REVISION)
+    .bind::<Text, _>(FINE_GROUPING_REVISION)
     .get_result(conn)
     .optional()
 }
