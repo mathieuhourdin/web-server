@@ -1,6 +1,8 @@
 # Merge into the mathieu user crontab after a successful manual run.
 # The production VM uses Etc/UTC. Leave at least ten minutes before the backup.
 # The wrapper inherits the DB connection from the API without a second secret.
+# Once the persistent embedding worker runs (run-pilot.sh embeddings-up), use
+# `group-only` here instead of `group`: the legacy mode exits while it is up.
 30 2 * * * WRITING_ATLAS_BUDGET_SECONDS=600 /bin/bash -o pipefail -c '/bin/bash /home/mathieu/writing-atlas-pilot/run-pilot.sh group 2>&1 | /usr/bin/logger -t hupo-writing-atlas'
 # Hosted domain titles are asynchronous and share the Atlas worker lock.
 12 * * * * WRITING_ATLAS_BUDGET_SECONDS=480 /bin/bash -o pipefail -c '/bin/bash /home/mathieu/writing-atlas-pilot/run-hosted-descriptions.sh --pending-domains 2>&1 | /usr/bin/logger -t hupo-writing-atlas-domains'

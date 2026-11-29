@@ -12,7 +12,9 @@ Users have three different types of records in the platform :
 Access control on records are given by Posts.
 Each posts have post_grants that allow to calculate access.
 
-Journals have access policies that are used to manage more easily grants on associated posts, but that are not used to calculate individual access to records.
+Audiences batch-manage individual post grants. Journal default audiences are an initial sharing selection, not a publication-time access rule. Preparing grants on a draft post does not make it readable: publication status and source eligibility still gate access. Publishing only activates the prepared publication; it does not add recipients. `audience_role` is removed. Public journal links use trace sensitivity, with read-only legacy exclusions retained for previously restricted posts.
+
+Each direct grant can have several independent `post_grant_sources` (manual and/or audiences). Removing an audience revokes only its source; the effective grant remains active while another source is active. Removing a reader individually revokes all sources. Owner-only grant responses expose those sources for UI explanations. Inherited complements continue copying their parent grant's effective state, not the parent's private source names.
 
 
 Then the model is the following : 
@@ -22,8 +24,16 @@ Then the model is the following :
 - What is still an a question is access propagation through links between traces and documents.
 
 Record - Post relationship : 
-- Record have 0 or 1 Post
+- A trace has 0 or more posts, with at most one per publisher.
+- Documents and albums retain their existing 0-or-1-post relationship.
 - Post has 1 source
+
+Trace authorship and publication ownership are separate. Trace responses identify
+the author; `post.user_id` identifies the publisher. The author can publish their
+trace. An actively mentioned user can publish it only while their mention has
+`allows_reshare = true`. The parent trace's author can publish a complement written
+by a mentioned contributor. See [trace publications](trace_publications.md) for
+API semantics, inheritance and revocation.
 
 
 Meaning of internal statuses of records are for the record owner : a traces is not shown in his own journal if archived. 

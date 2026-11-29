@@ -53,6 +53,52 @@ processes pending descriptions. Each helper uses the existing Compose network;
 the DB connection string is inherited from the API without writing a second
 copy to disk. These commands do not install cron entries.
 
+## Persistent embedding worker
+
+`process_writing_atlas` has four modes:
+
+| Flag | Lifetime | Loads BGE-M3 | Does |
+| --- | --- | --- | --- |
+| *(none)* | one-shot | yes | legacy: embeds missing finalized traces, then groups |
+| `--group-only` | one-shot | never | grouping and UMAP for users whose finalized vectors are complete |
+| `--embedding-worker` | persistent | lazily | draft, thread-summary and finalized embeddings |
+| `--enrich` | one-shot | no (summary model) | offline titles and summaries |
+
+The worker polls `atlas_embedding_sources` (and the finalized gap scan) every
+`WRITING_ATLAS_POLL_SECONDS` (20). Saves never wait for inference: DB triggers
+write one durable row per draft or thread, and the worker claims it with a
+lease. One Python child is started on the first batch and stopped after
+`WRITING_ATLAS_IDLE_UNLOAD_SECONDS` (900) without work; a call is killed after
+`WRITING_ATLAS_EMBED_TIMEOUT_SECONDS` (300). The draft threshold (500 trimmed
+characters) and cooldown (10 minutes from the last started attempt) live in
+the SQL functions `atlas_draft_embedding_min_chars()` and
+`atlas_draft_embedding_cooldown()`; change them with a migration.
+
+Advisory locks: grouping and naming take `(2138600462, 919)` per run; the
+model owner takes `(2138600462, 920)` for its lifetime. A legacy run exits
+while the worker is up, and a second worker exits with an error.
+
+Rollout (copy `embedding-worker.compose.yml` into the pilot directory first):
+
+1. Deploy the API image (it applies the migration) and pull the new worker image.
+2. Make sure no legacy `run-pilot.sh group` is running, then switch the nightly
+   cron line to `run-pilot.sh group-only`.
+3. `bash run-pilot.sh embeddings-up`; watch `bash run-pilot.sh embeddings-logs`.
+   New finalized traces should get vectors within a poll or two; the next
+   nightly pass picks up the dirty Atlas.
+
+Rollback: `bash run-pilot.sh embeddings-down` first, then restore the legacy
+`run-pilot.sh group` cron line. The new table is ignored by older binaries.
+
+Logs carry counts and timings only (no text, hashes or vectors):
+`embed kinds=… batch=… cold=… elapsed_ms=… child_peak_rss_kb=…` per call
+(`cold=true` includes the model load), and per batch `sources claimed/saved/
+discarded/skipped/failed/recovered` and `max_queue_wait_ms`. Before raising
+limits, measure in the 0.5 vCPU / 4 GB container on the VM with the API,
+Postgres and a nightly `group-only` run present: cold and warm calls for a
+short synthetic draft and a batch of long ones, peak RSS, and that the child
+exits after the idle window.
+
 ## Hosted titles and summaries
 
 After grouping, run `bash run-hosted-descriptions.sh <user-uuid>` on the VM.
@@ -67,6 +113,30 @@ domain batches per run. Install the hosted line from
 [`writing-atlas.crontab.example`](../cron/production/writing-atlas.crontab.example)
 after updating both the grouping worker and API images. Older snapshots
 get domains on the next grouping pass using their existing embeddings.
+
+## Optional pgvector for Related traces
+
+Only `GET /traces/:id/related` uses pgvector. It casts the existing `real[]`
+values in an exact cosine query; do not rewrite the column, rebuild
+embeddings, or add an approximate index. Application startup and the other
+Atlas features do not require the extension.
+
+For local Docker Compose, use the PG17 override alongside the existing base
+configuration and keep the same project and volumes. After checking the
+running DB major version, enable the extension in the application's database:
+
+```sh
+docker compose -f docker-compose.yml -f ops/writing-atlas/pgvector.dev.compose.yml up -d postgres_db
+docker compose -f docker-compose.yml -f ops/writing-atlas/pgvector.dev.compose.yml exec -T postgres_db \
+  psql -U postgres -d postgres -v ON_ERROR_STOP=1 < ops/writing-atlas/enable-pgvector.sql
+```
+
+Production currently uses PostgreSQL 15. Provision the extension with that
+major version and a compatible OS base, keeping the existing data volume.
+Verify a fresh backup and test the image against a restored copy before
+changing the live DB container. Enable the extension in the application
+database after provisioning. This is an explicit ops step, not an API startup
+migration.
 
 ## Optional offline titles and summaries
 

@@ -88,7 +88,11 @@ fn create_message_report(
     pool: &DbPool,
 ) -> Result<ContentReport, PpdcError> {
     let message = Message::find(message_id, pool)?;
-    crate::entities_v2::social::conversation::service::ensure_message_readable(message.id,reporter_user_id,pool)?;
+    crate::entities_v2::social::conversation::service::ensure_message_readable(
+        message.id,
+        reporter_user_id,
+        pool,
+    )?;
 
     let snapshot_attachment_json = message
         .attachment

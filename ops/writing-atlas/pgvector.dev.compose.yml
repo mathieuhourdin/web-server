@@ -1,0 +1,5 @@
+# Use with docker-compose.yml for the optional Related traces feature.
+# Keep the existing local PostgreSQL major version and volumes.
+services:
+  postgres_db:
+    image: pgvector/pgvector:pg17

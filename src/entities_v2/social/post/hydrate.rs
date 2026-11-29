@@ -93,7 +93,7 @@ fn tuple_to_post(row: PostTuple) -> Post {
         resource_id: id,
         last_distribution_event_id: None,
         last_distribution_at: None,
-            language_code: None,
+        language_code: None,
         source_trace_id,
         source_document_id,
         source_album_id,
@@ -165,8 +165,8 @@ fn tuple_to_digest_visible_post(row: DigestVisiblePostTuple) -> DigestVisiblePos
         post: Post {
             id,
             resource_id: id,
-        last_distribution_event_id: None,
-        last_distribution_at: None,
+            last_distribution_event_id: None,
+            last_distribution_at: None,
             language_code: None,
             source_trace_id,
             source_document_id,
@@ -211,8 +211,8 @@ fn tuple_to_feed_post_response(row: FeedPostTuple) -> FeedPostResponse {
         post: Post {
             id,
             resource_id: id,
-        last_distribution_event_id: None,
-        last_distribution_at: None,
+            last_distribution_event_id: None,
+            last_distribution_at: None,
             language_code: None,
             source_trace_id,
             source_document_id,
@@ -245,13 +245,18 @@ fn hydrate_source_projection_for_posts(
     let mut conn = pool.get()?;
     let source_refs = collect_post_source_refs(&posts);
     let projections = load_source_projection_map(&source_refs, &mut conn)?;
-    let distribution_meta = super::distribution_event::metadata(&posts.iter().map(|p|p.id).collect::<Vec<_>>(), &mut conn)?;
+    let distribution_meta = super::distribution_event::metadata(
+        &posts.iter().map(|p| p.id).collect::<Vec<_>>(),
+        &mut conn,
+    )?;
 
     Ok(posts
         .into_iter()
         .map(|mut post| {
             apply_source_projection_to_post(&mut post, &projections);
-            if let Some(meta)=distribution_meta.get(&post.id) { meta.apply(&mut post); }
+            if let Some(meta) = distribution_meta.get(&post.id) {
+                meta.apply(&mut post);
+            }
             post
         })
         .collect())
@@ -277,13 +282,18 @@ fn hydrate_source_projection_for_feed_posts(
         .collect::<Vec<_>>();
     let source_refs = collect_post_source_refs(&posts);
     let projections = load_source_projection_map(&source_refs, &mut conn)?;
-    let distribution_meta = super::distribution_event::metadata(&posts.iter().map(|p|p.id).collect::<Vec<_>>(), &mut conn)?;
+    let distribution_meta = super::distribution_event::metadata(
+        &posts.iter().map(|p| p.id).collect::<Vec<_>>(),
+        &mut conn,
+    )?;
 
     Ok(items
         .into_iter()
         .map(|mut item| {
             apply_source_projection_to_post(&mut item.post, &projections);
-            if let Some(meta)=distribution_meta.get(&item.post.id) { meta.apply(&mut item.post); }
+            if let Some(meta) = distribution_meta.get(&item.post.id) {
+                meta.apply(&mut item.post);
+            }
             item
         })
         .collect())
@@ -304,7 +314,10 @@ fn hydrate_source_projection_for_digest_visible_posts(
         .collect::<Vec<_>>();
     let source_refs = collect_post_source_refs(&posts);
     let projections = load_source_projection_map(&source_refs, &mut conn)?;
-    let distribution_meta = super::distribution_event::metadata(&posts.iter().map(|p|p.id).collect::<Vec<_>>(), &mut conn)?;
+    let distribution_meta = super::distribution_event::metadata(
+        &posts.iter().map(|p| p.id).collect::<Vec<_>>(),
+        &mut conn,
+    )?;
 
     Ok(items
         .into_iter()
@@ -315,7 +328,9 @@ fn hydrate_source_projection_for_digest_visible_posts(
                 }
             }
             apply_source_projection_to_post(&mut item.post, &projections);
-            if let Some(meta)=distribution_meta.get(&item.post.id) { meta.apply(&mut item.post); }
+            if let Some(meta) = distribution_meta.get(&item.post.id) {
+                meta.apply(&mut item.post);
+            }
             item
         })
         .collect())

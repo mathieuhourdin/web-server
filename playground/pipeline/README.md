@@ -121,3 +121,30 @@ original embedding space). Private `results.json`
 contains the assignments; `embeddings.npz` caches the expensive step across
 runs. Both contain derived personal data and stay in the gitignored output
 directory. Use a single runner at a time when writing to this shared cache.
+
+### Offline Atlas projection map
+
+Build an interactive map using the saved groups and existing vectors:
+
+```sh
+"$atlas/.venv/bin/python" -B playground/pipeline/atlas/explore.py /private/traces.json
+```
+
+Open `generated/atlas/explorer/index.html` directly in your browser. Select
+three group centers to define a plane in the original embedding space. A
+and B set the horizontal axis; C gives the second direction. The map uses
+orthogonal projection and one scale on both axes.
+
+Show the selected groups’ traces, all traces, or the group centers. Fainter
+dots are farther from the plane; use the slider to filter them out. Click a
+dot to see its excerpt or group details and its distance from the plane.
+Set an inclusive From/To range to filter traces by their finalized date.
+The date range does not change the plane, anchor positions, or map scale.
+
+The output is self-contained and gitignored but contains private excerpts:
+don't publish or share it. The explorer makes no requests, doesn't load an
+embedding model, and doesn't change the saved groups or vector cache. It
+stores the dot products needed for projection, not the full embeddings.
+Pass `--variant 1` to try another saved variant or `--results <path>` to
+use a different saved result for the same export. A variant needs at least
+three groups.

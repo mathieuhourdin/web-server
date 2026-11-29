@@ -142,11 +142,11 @@ pub async fn get_notification_settings(
             "Post not found".to_string(),
         ));
     }
-    if let Some(id)=post.last_distribution_event_id {
-        let event=super::distribution_event::find(id,&pool)?;
+    if let Some(id) = post.last_distribution_event_id {
+        let event = super::distribution_event::find(id, &pool)?;
         return Ok(axum::Json(NotificationSettings {
-            notification_mode:PostNotificationMode::from_db(&event.notification_mode),
-            notification_user_ids:event.notification_user_ids,
+            notification_mode: PostNotificationMode::from_db(&event.notification_mode),
+            notification_user_ids: event.notification_user_ids,
         }));
     }
     Ok(axum::Json(NotificationSettings {

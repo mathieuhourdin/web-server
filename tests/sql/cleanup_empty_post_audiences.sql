@@ -23,8 +23,8 @@ FROM (VALUES('empty'),('active'),('revoked'),('mixed')) cases(kind);
 INSERT INTO traces(id,user_id,journal_id,title,subtitle,content,interaction_date,trace_type,status,start_writing_at,finalized_at)
 SELECT trace_id, owner, journal, 'Cleanup test', '', '', NOW(), 'USER_TRACE', 'FINALIZED', NOW(), NOW()
 FROM cleanup_cases CROSS JOIN cleanup_users;
-INSERT INTO posts(id,user_id,source_trace_id,title,subtitle,content,interaction_type,post_type,status,public_link_eligible,publishing_date)
-SELECT post_id, owner, trace_id, '', '', '', 'OUTPUT', 'IDEA', 'PUBLISHED', TRUE, NOW()
+INSERT INTO posts(id,user_id,source_trace_id,title,subtitle,content,interaction_type,post_type,status,publishing_date)
+SELECT post_id, owner, trace_id, '', '', '', 'OUTPUT', 'IDEA', 'PUBLISHED', NOW()
 FROM cleanup_cases CROSS JOIN cleanup_users;
 INSERT INTO audiences(id,owner_user_id,name)
 SELECT audience_id, owner, 'Cleanup ' || kind FROM cleanup_cases CROSS JOIN cleanup_users;

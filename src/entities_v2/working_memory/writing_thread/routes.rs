@@ -5,6 +5,7 @@ use super::{
 use crate::{
     db::DbPool,
     entities_v2::{
+        derived_context::writing_atlas::similar_traces::{self, RelatedLimit},
         error::{ErrorType, PpdcError},
         journal::Journal,
         session::Session,
@@ -14,6 +15,7 @@ use crate::{
     pagination::{PaginatedResponse, PaginationParams},
 };
 use axum::extract::{Extension, Json, Path, Query};
+use axum::response::IntoResponse;
 use uuid::Uuid;
 fn actor(session: &Session) -> Result<Uuid, PpdcError> {
     session.user_id.ok_or_else(PpdcError::unauthorized)
@@ -56,6 +58,19 @@ pub async fn traces(
     crate::entities_v2::trace::plume::hydrate(owner, items.iter_mut(), &pool)?;
     Ok(Json(PaginatedResponse::new(items, p, total)))
 }
+pub(crate) async fn related_traces(
+    Extension(pool): Extension<DbPool>,
+    Extension(session): Extension<Session>,
+    Path(id): Path<Uuid>,
+    Query(query): Query<RelatedLimit>,
+) -> Result<impl IntoResponse, PpdcError> {
+    let owner = actor(&session)?;
+    similar_traces::respond(pool, owner, query.limit, move |conn| {
+        persist::related_sources(owner, id, conn)
+    })
+    .await
+}
+
 pub async fn for_journal(
     Extension(pool): Extension<DbPool>,
     Extension(session): Extension<Session>,

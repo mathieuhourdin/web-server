@@ -20,14 +20,16 @@ be private, finalized, analysed, optionally published, and used as the context f
 The platform also lets users manage documents, albums, social connections, mentor interactions,
 and derived analytical context.
 
-The model intentionally separates three concerns:
+The model intentionally separates four concerns:
 
 1. **Records** hold user material: journals, traces, documents, albums, attachments, and source
    assets.
 2. **Social publication** controls who can discover and read a record: posts, post grants,
-   relationships, feeds, messages, sharing policies, and share links.
+   relationships, feeds, messages, audiences, and share links.
 3. **Derived context and analysis** extract a user's evolving landscape: landscape analyses,
    lenses, trace mirrors, elements, references, landmarks, and high-level projects.
+4. **Working memory** holds the user's short-lived daily Flux/WAL input and disposable compiled
+   projections. A daily WAL is private operational state rather than a publishable record.
 
 Posts are important but are no longer the primary user-facing content object. They are technical
 publication/access records pointing to a trace, document, or album. User-facing lists should
@@ -76,16 +78,15 @@ The detailed rules are in `doc/publication_v2.md`. The important boundary is:
 - A post can exist for a draft trace so the owner can prepare grants before finalization, but it is
   not readable until it is published and its source is eligible.
 - `post_grants` are the source of truth for reader access.
-- `journal_sharing_policies` are per-journal, per-grantee defaults and review workflow, not direct
-  reader access grants.
-- Policies are materialized into post grants only when an explicit trace post is created or a
-  history decision is applied. They never resync existing grants as a side effect of publishing,
-  finalization, or a policy edit.
+- Audiences are private publisher-owned follower groups. Journal defaults and explicit post
+  associations materialize individual grants on publication or explicit sharing/history decisions.
+- `journal_sharing_policies` is retired, read-only migration evidence, not live sharing state.
+  There is no policy API or two-way synchronization with audiences.
 
-Sharing modes only create policy workflow:
-- `shared`: accepted followers can get active future-default policies.
-- `private`: no automatic policy is created.
-- `semi_shared` currently behaves like `private`; automatic suggestion policies were deliberately
+The retained journal sharing mode preserves follower automation through audiences:
+- `shared`: accepted followers can join the source-journal audience for future default sharing.
+- `private`: no automatic audience membership is created.
+- `semi_shared` currently behaves like `private`; automatic suggestions were deliberately
   stopped until there is a clearer review experience.
 
 History propagation is owner-directed and supports `none`, `all_normal`,
@@ -170,10 +171,12 @@ link the provider identity; it must not overwrite an existing password hash.
 
 Push notifications use FCM. Message notifications are data-only and include sender identity,
 message data, and the public profile picture URL where available. Published-post notifications are
-independent from email digest preference. The current notification coordination is deliberately
-non-persisted: notification delivery is best-effort and asynchronous. A future unified
-notification service can decide push versus email and record delivery state, but should not be
-introduced until product needs justify persistence and retry semantics.
+independent from email digest preference. New follow requests notify their target, and acceptance
+notifies the original requester; idempotent relationship retries do not emit duplicate pushes. The
+current notification coordination is deliberately non-persisted: notification delivery is
+best-effort and asynchronous. A future unified notification service can decide push versus email
+and record delivery state, but should not be introduced until product needs justify persistence and
+retry semantics.
 
 ## AI Safety and Moderation
 

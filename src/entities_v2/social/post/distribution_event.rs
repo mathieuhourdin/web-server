@@ -114,7 +114,10 @@ fn normalize_version_description(description: Option<String>) -> Result<Option<S
         Some(value) => {
             let value = value.trim();
             if value.chars().count() > 2_000 {
-                return Err(error(400, "Version description must not exceed 2000 characters"));
+                return Err(error(
+                    400,
+                    "Version description must not exceed 2000 characters",
+                ));
             }
             Ok((!value.is_empty()).then(|| value.to_owned()))
         }
@@ -372,7 +375,8 @@ pub async fn archive_trace(
     let input: ArchiveTraceInput = if body.is_empty() {
         ArchiveTraceInput::default()
     } else {
-        serde_json::from_slice(&body).map_err(|_| error(400, "Invalid trace version request body"))?
+        serde_json::from_slice(&body)
+            .map_err(|_| error(400, "Invalid trace version request body"))?
     };
     let description = normalize_version_description(input.description)?;
     let row=diesel::sql_query("INSERT INTO trace_versions(trace_id,source_version,title,subtitle,content,content_image_asset_id,language_code,finalized_at,description)
@@ -391,7 +395,9 @@ pub async fn patch_trace_version(
     let owner = session.user_id.ok_or_else(PpdcError::unauthorized)?;
     require_trace_owner(trace, owner, &pool)?;
     let description = normalize_version_description(
-        input.description.ok_or_else(|| error(400, "description is required"))?,
+        input
+            .description
+            .ok_or_else(|| error(400, "description is required"))?,
     )?;
     // Check ownership in the mutation as well; a version ID alone is never authority.
     let row = diesel::sql_query(

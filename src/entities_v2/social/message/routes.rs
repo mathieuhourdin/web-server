@@ -109,7 +109,9 @@ fn ensure_message_visible_to_user(
     user_id: Uuid,
     pool: &DbPool,
 ) -> Result<(), PpdcError> {
-    crate::entities_v2::social::conversation::service::ensure_message_readable(message.id,user_id,pool)
+    crate::entities_v2::social::conversation::service::ensure_message_readable(
+        message.id, user_id, pool,
+    )
 }
 
 fn hydrate_message_reactions(
@@ -529,11 +531,22 @@ pub async fn post_message_route(
     };
     crate::entities_v2::social::conversation::images::validate_ids(&payload.image_attachment_ids)?;
     if !payload.image_attachment_ids.is_empty()
-        && (recipient_is_service_mentor || message_type!=MessageType::General || payload.attachment.is_some()) {
-        return Err(PpdcError::new(400,ErrorType::ApiError,"Images are only supported on ordinary human messages".into()));
+        && (recipient_is_service_mentor
+            || message_type != MessageType::General
+            || payload.attachment.is_some())
+    {
+        return Err(PpdcError::new(
+            400,
+            ErrorType::ApiError,
+            "Images are only supported on ordinary human messages".into(),
+        ));
     }
-    if !payload.image_attachment_ids.is_empty() && payload.content.chars().count()>50_000 {
-        return Err(PpdcError::new(400,ErrorType::ApiError,"Message content must not exceed 50000 characters".into()));
+    if !payload.image_attachment_ids.is_empty() && payload.content.chars().count() > 50_000 {
+        return Err(PpdcError::new(
+            400,
+            ErrorType::ApiError,
+            "Message content must not exceed 50000 characters".into(),
+        ));
     }
 
     if message_type == MessageType::JournalFeedbackRequest {
@@ -681,7 +694,8 @@ pub async fn post_message_route(
     let draft_context = crate::entities_v2::message::draft_context::prepare(
         sender_user_id,
         normalized_trace_id,
-        (recipient_is_service_mentor && message_type == MessageType::Question).then_some(recipient.id),
+        (recipient_is_service_mentor && message_type == MessageType::Question)
+            .then_some(recipient.id),
         payload.expected_version_integer,
         payload.writing_thread_id,
         &payload.content,
@@ -912,9 +926,13 @@ pub async fn put_message_route(
     if message.sender_user_id != sender_user_id {
         return Err(PpdcError::unauthorized());
     }
-    ensure_message_visible_to_user(&message,sender_user_id,&pool)?;
-    if message.recipient_user_id!=Some(payload.recipient_user_id) {
-        return Err(PpdcError::new(400,ErrorType::ApiError,"Message participants cannot be changed".into()));
+    ensure_message_visible_to_user(&message, sender_user_id, &pool)?;
+    if message.recipient_user_id != Some(payload.recipient_user_id) {
+        return Err(PpdcError::new(
+            400,
+            ErrorType::ApiError,
+            "Message participants cannot be changed".into(),
+        ));
     }
     let recipient = User::find(&payload.recipient_user_id, &pool)?;
     ensure_can_send_message(sender_user_id, recipient.id, &pool)?;

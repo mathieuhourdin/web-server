@@ -1,7 +1,11 @@
 mod activity;
+pub mod embedding_worker;
 pub mod hosted;
 mod model;
 mod persist;
 pub mod processor;
 mod projection;
+pub mod related;
 pub mod routes;
+pub(crate) mod similar_traces;
+mod sources;

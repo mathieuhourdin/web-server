@@ -311,9 +311,17 @@ fn required_scope(method: &str, path: &str) -> Option<&'static str> {
 }
 /// Documentation uses the exact same allowlist matcher as runtime authorization.
 pub(crate) fn documentation_scope(method: &str, pattern: &str) -> Option<&'static str> {
-    let path = pattern.split('/').map(|segment| {
-        if segment.starts_with(':') { "00000000-0000-0000-0000-000000000000" } else { segment }
-    }).collect::<Vec<_>>().join("/");
+    let path = pattern
+        .split('/')
+        .map(|segment| {
+            if segment.starts_with(':') {
+                "00000000-0000-0000-0000-000000000000"
+            } else {
+                segment
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/");
     required_scope(method, &path)
 }
 pub async fn gate(
@@ -345,10 +353,12 @@ pub async fn gate(
     let path = req.uri().path().to_string();
     let method = req.method().as_str().to_string();
     let mut permitted = if ctx.acting_user_id.is_none() {
-        path.starts_with("/automation/") || path == "/me/capabilities"
+        path.starts_with("/automation/")
+            || path == "/me/capabilities"
             || (method == "GET" && matches!(path.as_str(), "/api/schema" | "/api/docs"))
     } else if path == "/me/capabilities"
-        || (method == "GET" && matches!(path.as_str(), "/api/schema" | "/api/docs")) {
+        || (method == "GET" && matches!(path.as_str(), "/api/schema" | "/api/docs"))
+    {
         true
     } else {
         required_scope(&method, &path)

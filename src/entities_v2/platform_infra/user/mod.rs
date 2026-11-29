@@ -1,11 +1,11 @@
 mod admin;
+mod analytics_devices;
 mod analytics_engagement;
 mod analytics_nudges;
-mod analytics_devices;
 mod content_counts;
 mod enums;
-mod model;
 mod mentor_feedback_style;
+mod model;
 mod purge;
 mod routes;
 pub mod test_account;
@@ -24,15 +24,15 @@ pub use admin::{
     AdminUserListItem, AdminUserLlmCostAggregate, AdminUserLlmCostByModel,
     AdminUserLlmCostsResponse, AdminUserRecentActivity,
 };
-pub use content_counts::{get_user_content_counts_route, UserContentCounts};
+pub use analytics_devices::{get_admin_device_analytics_route, get_admin_user_devices_route};
 pub use analytics_engagement::get_admin_user_segments_route;
 pub use analytics_nudges::get_admin_writing_nudges_route;
-pub use analytics_devices::{get_admin_device_analytics_route, get_admin_user_devices_route};
-pub use mentor_feedback_style::MentorFeedbackStyle;
+pub use content_counts::{get_user_content_counts_route, UserContentCounts};
 pub use enums::{
     EmailNotificationMode, HomeFocusView, JournalTheme, UserPrincipalType, UserRole,
     WeekAnalysisWeekday,
 };
+pub use mentor_feedback_style::MentorFeedbackStyle;
 pub use model::{
     ensure_user_has_any_lens, ensure_user_has_default_journals, ensure_user_has_meta_journal,
     find_similar_users, NewServiceUserDto, NewUser, User, UserListParams, UserMatch,

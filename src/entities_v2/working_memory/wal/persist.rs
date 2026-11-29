@@ -219,7 +219,8 @@ impl WalDay {
             ORDER BY wd.local_date, wd.created_at
             LIMIT $1
             "#,
-            timezone = crate::entities_v2::platform_infra::timezone::postgres_timezone_sql("u.timezone"),
+            timezone =
+                crate::entities_v2::platform_infra::timezone::postgres_timezone_sql("u.timezone"),
         ))
         .bind::<BigInt, _>(limit)
         .load::<DueWalDayRow>(&mut conn)?;

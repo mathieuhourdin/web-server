@@ -246,6 +246,8 @@ pub fn create_router() -> Router {
         .layer(from_fn(sessions_service::auth_middleware_custom));
 
     let traces_router = Router::new()
+        .api_route("/traces", "/related", post(writing_atlas::similar_traces::post))
+        .api_route("/traces", "/:id/related", get(writing_atlas::related::get))
         .api_route("/traces", "/:id/plume", put(trace::plume::put).delete(trace::plume::delete))
         .api_route("/traces", "/:id/plumes", get(trace::plume::readers))
         .api_route(
@@ -1058,6 +1060,11 @@ pub fn create_router() -> Router {
             "/writing_threads",
             "/:id/traces",
             get(writing_thread::routes::traces),
+        )
+        .api_route(
+            "/writing_threads",
+            "/:id/related_traces",
+            get(writing_thread::routes::related_traces),
         )
         .api_route(
             "/writing_threads",

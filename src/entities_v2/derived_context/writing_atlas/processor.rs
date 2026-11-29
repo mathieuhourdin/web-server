@@ -22,7 +22,7 @@ use super::{
     persist,
 };
 
-const EMBEDDING_BATCH: i64 = 8;
+pub(super) const EMBEDDING_BATCH: i64 = 8;
 
 #[derive(Default, Deserialize)]
 struct Clustering {
@@ -31,21 +31,32 @@ struct Clustering {
     group_display_order: Vec<usize>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// One-shot: embeds missing finalized traces, then groups. Kept for local
+    /// tools and rollback; refuses to run while the persistent worker is up.
+    Legacy,
+    /// One-shot: grouping and UMAP only. Never sends `embed`.
+    GroupOnly,
+    /// One-shot: hosted-free local group descriptions.
+    Enrich,
+}
+
 pub struct Options {
     pub budget: Duration,
     pub python: PathBuf,
     pub script: PathBuf,
     pub model_dir: PathBuf,
-    pub enrich: bool,
+    pub mode: Mode,
 }
 
-struct ComputeWorker {
+pub(super) struct ComputeWorker {
     process: Child,
     output: BufReader<ChildStdout>,
 }
 
 impl ComputeWorker {
-    fn start(opts: &Options) -> Result<Self> {
+    pub(super) fn start(opts: &Options) -> Result<Self> {
         let mut process = Command::new(&opts.python)
             .arg(&opts.script)
             .arg(&opts.model_dir)
@@ -71,7 +82,7 @@ impl ComputeWorker {
         Ok(Self { process, output })
     }
 
-    async fn call<Req: Serialize, Res: DeserializeOwned>(
+    pub(super) async fn call<Req: Serialize, Res: DeserializeOwned>(
         &mut self,
         op: &str,
         rows: &[Req],
@@ -98,14 +109,24 @@ impl ComputeWorker {
             .map_err(|_| anyhow::anyhow!("invalid writing atlas worker response"))
     }
 
-    async fn finish(mut self) {
+    /// Peak resident memory of the child (Linux only), for capacity logs.
+    pub(super) fn peak_rss_kb(&self) -> Option<u64> {
+        let status =
+            std::fs::read_to_string(format!("/proc/{}/status", self.process.id()?)).ok()?;
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmHWM:"))
+            .and_then(|rest| rest.trim().trim_end_matches("kB").trim().parse().ok())
+    }
+
+    pub(super) async fn finish(mut self) {
         // Release model resources on EOF, still kill on drop if it hangs.
         drop(self.process.stdin.take());
         let _ = timeout(Duration::from_secs(2), self.process.wait()).await;
     }
 }
 
-fn worker<'a>(
+pub(super) fn worker<'a>(
     worker: &'a mut Option<ComputeWorker>,
     opts: &Options,
 ) -> Result<&'a mut ComputeWorker> {
@@ -122,18 +143,33 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
         return Ok(());
     }
     let deadline = Instant::now() + opts.budget;
-    if opts.enrich {
+    if opts.mode == Mode::Enrich {
         return enrich(conn, opts, deadline).await;
     }
+    // Only one process on the VM may load BGE-M3.
+    if opts.mode == Mode::Legacy && !persist::try_claim_embedding_owner(conn)? {
+        eprintln!("writing atlas: the persistent embedding worker is active; use --group-only");
+        return Ok(());
+    }
+    let group_only = opts.mode == Mode::GroupOnly;
     let mut compute = None;
     let mut embedded = 0;
     let mut published = 0;
+    let mut grouped_users = HashSet::new();
 
     while Instant::now() < deadline {
-        let Some(job) = persist::next_job(conn)? else {
+        let Some(job) = persist::next_job(conn, group_only)? else {
             break;
         };
-        let traces = persist::missing(conn, &job, EMBEDDING_BATCH)?;
+        if group_only && !grouped_users.insert(job.user_id) {
+            // Each user once per run; never spin on one still awaiting vectors.
+            break;
+        }
+        let traces = if group_only {
+            Vec::new()
+        } else {
+            persist::missing(conn, &job, EMBEDDING_BATCH)?
+        };
         if !traces.is_empty() {
             let Ok(result) =
                 timeout_at(deadline, worker(&mut compute, opts)?.call("embed", &traces)).await
@@ -141,13 +177,7 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
                 break;
             };
             let embeddings: Vec<Vec<f32>> = result?;
-            ensure!(
-                embeddings.len() == traces.len()
-                    && embeddings.iter().all(|v| {
-                        v.len() == DIMENSIONS && v.iter().all(|number| number.is_finite())
-                    }),
-                "unexpected writing atlas embedding shape"
-            );
+            ensure_embeddings(&embeddings, traces.len())?;
             embedded += persist::save_embeddings(conn, &job, &traces, embeddings)?;
             // Re-select the next user so a large backfill doesn't monopolize a run.
             continue;
@@ -285,6 +315,17 @@ async fn enrich(conn: &mut PgConnection, opts: &Options, deadline: Instant) -> R
         }
     }
     eprintln!("writing atlas enrichment: described={described} deferred={deferred} budget_exhausted={budget_exhausted}");
+    Ok(())
+}
+
+pub(super) fn ensure_embeddings(embeddings: &[Vec<f32>], expected: usize) -> Result<()> {
+    ensure!(
+        embeddings.len() == expected
+            && embeddings
+                .iter()
+                .all(|v| v.len() == DIMENSIONS && v.iter().all(|number| number.is_finite())),
+        "unexpected writing atlas embedding shape"
+    );
     Ok(())
 }
 

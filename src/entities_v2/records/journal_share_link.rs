@@ -179,7 +179,10 @@ impl PublicSharedJournalTraceResponse {
             writing_template_id: trace.writing_template_id,
             image_url,
             content_image_asset_id: trace.content_image_asset_id,
-            interaction_date: trace.finalized_at.or(trace.start_writing_at).unwrap_or(trace.created_at),
+            interaction_date: trace
+                .finalized_at
+                .or(trace.start_writing_at)
+                .unwrap_or(trace.created_at),
             finalized_at: trace.finalized_at,
             publishing_date,
             created_at: trace.created_at,
@@ -333,8 +336,14 @@ impl JournalShareLink {
         if journal.user_id != owner_user_id {
             return Err(PpdcError::unauthorized());
         }
-        if crate::entities_v2::platform_infra::automation::demo_owner(owner_user_id, pool)?.is_some() {
-            return Err(PpdcError::new(403, ErrorType::ApiError,"Demo accounts cannot create public sharing links".to_string()));
+        if crate::entities_v2::platform_infra::automation::demo_owner(owner_user_id, pool)?
+            .is_some()
+        {
+            return Err(PpdcError::new(
+                403,
+                ErrorType::ApiError,
+                "Demo accounts cannot create public sharing links".to_string(),
+            ));
         }
         if journal.is_encrypted {
             return Err(PpdcError::new(

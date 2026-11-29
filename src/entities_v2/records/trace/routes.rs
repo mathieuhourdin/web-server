@@ -136,7 +136,11 @@ fn attach_metadata_to_traces(
     super::continuation::hydrate_continuations(viewer, traces.iter_mut(), pool)?;
     super::translation::hydrate_translations(viewer, traces.iter_mut(), pool)?;
     super::plume::hydrate(viewer, traces.iter_mut(), pool)?;
-    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(viewer,traces.iter_mut(),pool)?;
+    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(
+        viewer,
+        traces.iter_mut(),
+        pool,
+    )?;
     Ok(traces)
 }
 
@@ -326,7 +330,7 @@ pub async fn get_trace_complements_route(
 
 #[derive(Deserialize)]
 pub struct CreateJournalDraftDto {
-    pub source_message_ids:Option<Vec<Uuid>>,
+    pub source_message_ids: Option<Vec<Uuid>>,
     #[serde(default)]
     pub writing_template_id: Option<Uuid>,
     #[serde(default)]
@@ -360,7 +364,7 @@ pub struct CreateFinalizedTraceDocumentAttachmentDto {
 #[derive(Deserialize, Debug, Clone)]
 pub struct CreateFinalizedJournalTraceDto {
     #[serde(default)]
-    pub source_message_ids:Vec<Uuid>,
+    pub source_message_ids: Vec<Uuid>,
     #[serde(default)]
     pub writing_template_id: Option<Uuid>,
     #[serde(default)]
@@ -621,10 +625,20 @@ async fn finalize_trace_transition(
             None
         };
         match mention_update {
-            Some(mentions) => {
-                update_trace_with_mentions(trace, expected_version_integer, mentions, device_id, pool)?
-            }
-            None => trace.update_from_device(Some(expected_version_integer), None, None, device_id, pool)?,
+            Some(mentions) => update_trace_with_mentions(
+                trace,
+                expected_version_integer,
+                mentions,
+                device_id,
+                pool,
+            )?,
+            None => trace.update_from_device(
+                Some(expected_version_integer),
+                None,
+                None,
+                device_id,
+                pool,
+            )?,
         }
     } else {
         trace.update(pool)?
@@ -716,7 +730,11 @@ fn attach_seen_state_to_trace_list_items(
     mut items: Vec<TraceListItem>,
     pool: &DbPool,
 ) -> Result<Vec<TraceListItem>, PpdcError> {
-    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(user_id,items.iter_mut(),pool)?;
+    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(
+        user_id,
+        items.iter_mut(),
+        pool,
+    )?;
     super::continuation::hydrate_continuations(user_id, items.iter_mut(), pool)?;
     super::translation::hydrate_translations(user_id, items.iter_mut(), pool)?;
     super::plume::hydrate(user_id, items.iter_mut(), pool)?;
@@ -768,7 +786,11 @@ fn attach_seen_state_to_trace_readable_views(
     mut items: Vec<TraceReadableView>,
     pool: &DbPool,
 ) -> Result<Vec<TraceReadableView>, PpdcError> {
-    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(user_id,items.iter_mut(),pool)?;
+    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(
+        user_id,
+        items.iter_mut(),
+        pool,
+    )?;
     super::continuation::hydrate_continuations(user_id, items.iter_mut(), pool)?;
     super::translation::hydrate_translations(user_id, items.iter_mut(), pool)?;
     super::plume::hydrate(user_id, items.iter_mut(), pool)?;
@@ -789,7 +811,11 @@ fn attach_seen_state_to_trace_readable_views(
 
 fn trace_to_readable_view(trace: Trace, include_owner_fields: bool) -> TraceReadableView {
     TraceReadableView {
-        source_message_ids:if include_owner_fields {trace.source_message_ids}else{None},
+        source_message_ids: if include_owner_fields {
+            trace.source_message_ids
+        } else {
+            None
+        },
         id: trace.id,
         source_trace_id: None,
         journal_id: trace.journal_id,
@@ -807,7 +833,11 @@ fn trace_to_readable_view(trace: Trace, include_owner_fields: bool) -> TraceRead
             None
         },
         parent_trace_id: trace.parent_trace_id,
-        continues_trace_id: if include_owner_fields { trace.continues_trace_id } else { None },
+        continues_trace_id: if include_owner_fields {
+            trace.continues_trace_id
+        } else {
+            None
+        },
         continues_from: None,
         translation_message: None,
         language_code: trace.language_code,
@@ -1030,7 +1060,10 @@ fn apply_create_draft_payload(
     } = payload;
     let mention_update = resolve_mention_update(mentioned_user_ids, mentions)?;
     let mut changed = false;
-    if let Some(ids)=source_message_ids {trace.source_message_ids=Some(ids);changed=true;}
+    if let Some(ids) = source_message_ids {
+        trace.source_message_ids = Some(ids);
+        changed = true;
+    }
 
     if let Some(template_id) = writing_template_id {
         trace.writing_template_id = Some(template_id);
@@ -1162,7 +1195,11 @@ pub async fn post_journal_draft_route(
     let journal = Journal::find_full(journal_id, &pool)?;
     let mut trace =
         create_or_get_journal_draft(journal, user_id, Some(session.id), payload, &pool).await?;
-    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(user_id,std::iter::once(&mut trace),&pool)?;
+    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(
+        user_id,
+        std::iter::once(&mut trace),
+        &pool,
+    )?;
     Ok(Json(trace))
 }
 
@@ -1252,10 +1289,8 @@ pub async fn post_finalized_journal_trace_route(
         .unwrap_or(TraceSharingSensitivity::Normal);
     new_trace.start_writing_at = Some(Utc::now().naive_utc());
 
-    let mention_update = resolve_mention_update(
-        payload.mentioned_user_ids,
-        payload.mentions.clone(),
-    )?;
+    let mention_update =
+        resolve_mention_update(payload.mentioned_user_ids, payload.mentions.clone())?;
     let mention_update = match mention_update {
         Some(MentionUpdate::Legacy(ids)) => Some(MentionUpdate::Legacy(
             TraceMention::validate_targets(user_id, &ids, &pool)?,
@@ -1304,7 +1339,11 @@ pub async fn post_finalized_journal_trace_route(
     }
 
     let mut trace = Trace::find_full_trace(trace.id, &pool)?;
-    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(user_id,std::iter::once(&mut trace),&pool)?;
+    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(
+        user_id,
+        std::iter::once(&mut trace),
+        &pool,
+    )?;
 
     Ok(Json(CreateFinalizedJournalTraceResponse {
         trace,
@@ -1322,7 +1361,11 @@ pub async fn get_journal_draft_route(
     let user_id = session.user_id.ok_or_else(PpdcError::unauthorized)?;
     let journal = Journal::find_full(journal_id, &pool)?;
     let mut draft = get_current_journal_draft(&journal, user_id, &pool)?;
-    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(user_id,std::iter::once(&mut draft),&pool)?;
+    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(
+        user_id,
+        std::iter::once(&mut draft),
+        &pool,
+    )?;
     super::continuation::hydrate_continuations(user_id, std::iter::once(&mut draft), &pool)?;
     super::translation::hydrate_translations(user_id, std::iter::once(&mut draft), &pool)?;
     super::plume::hydrate(user_id, std::iter::once(&mut draft), &pool)?;
@@ -1343,7 +1386,7 @@ pub async fn patch_journal_draft_route(
         resolve_mention_update(payload.mentioned_user_ids.clone(), payload.mentions.clone())?;
     let journal = Journal::find_full(journal_id, &pool)?;
     let mut trace = get_current_journal_draft(&journal, user_id, &pool)?;
-    trace.source_message_ids=payload.source_message_ids;
+    trace.source_message_ids = payload.source_message_ids;
 
     if let Some(template_id) = payload.writing_template_id {
         trace.writing_template_id = template_id;
@@ -1359,7 +1402,8 @@ pub async fn patch_journal_draft_route(
         if source != trace.continues_trace_id
             && trace.status != super::enums::TraceStatus::Draft
             && !(trace.status == super::enums::TraceStatus::Finalized
-                && trace.continues_trace_id.is_none() && source.is_some())
+                && trace.continues_trace_id.is_none()
+                && source.is_some())
         {
             return Err(PpdcError::new(
                 400,
@@ -1442,7 +1486,7 @@ pub async fn put_trace_route(
         ));
     }
     trace = finalize_expired_trace_if_needed(trace, &pool, Some(session.id)).await?;
-    trace.source_message_ids=payload.source_message_ids;
+    trace.source_message_ids = payload.source_message_ids;
 
     if let Some(template_id) = payload.writing_template_id {
         trace.writing_template_id = template_id;
@@ -1452,7 +1496,8 @@ pub async fn put_trace_route(
         if source != trace.continues_trace_id
             && trace.status != super::enums::TraceStatus::Draft
             && !(trace.status == super::enums::TraceStatus::Finalized
-                && trace.continues_trace_id.is_none() && source.is_some())
+                && trace.continues_trace_id.is_none()
+                && source.is_some())
         {
             return Err(PpdcError::new(
                 400,
@@ -1551,11 +1596,7 @@ pub async fn put_trace_route(
             }
         }
         super::enums::TraceStatus::Finalized => {
-            if content_changed
-                || title_changed
-                || sharing_sensitivity_changed
-                || timeout_changed
-            {
+            if content_changed || title_changed || sharing_sensitivity_changed || timeout_changed {
                 return Err(PpdcError::new(
                     400,
                     ErrorType::ApiError,
@@ -1680,7 +1721,7 @@ pub async fn patch_trace_route(
         ));
     }
     trace = finalize_expired_trace_if_needed(trace, &pool, Some(session.id)).await?;
-    trace.source_message_ids=payload.source_message_ids;
+    trace.source_message_ids = payload.source_message_ids;
     if let Some(template_id) = payload.writing_template_id {
         trace.writing_template_id = template_id;
     }
@@ -1702,7 +1743,8 @@ pub async fn patch_trace_route(
         if source != trace.continues_trace_id
             && trace.status != super::enums::TraceStatus::Draft
             && !(trace.status == super::enums::TraceStatus::Finalized
-                && trace.continues_trace_id.is_none() && source.is_some())
+                && trace.continues_trace_id.is_none()
+                && source.is_some())
         {
             return Err(PpdcError::new(
                 400,
@@ -2065,7 +2107,9 @@ pub async fn get_trace_seen_by_route(
         .filter(|post| post.status == PostStatus::Published);
     let Some(post) = post else {
         // Do not expose even an empty private-trace result to unrelated callers.
-        if trace.user_id != owner_user_id { return Err(PpdcError::unauthorized()); }
+        if trace.user_id != owner_user_id {
+            return Err(PpdcError::unauthorized());
+        }
         return Ok(Json(Vec::new()));
     };
     let seen_by = UserPostState::find_seen_by_for_post(owner_user_id, post.id, &pool)?;
@@ -2465,9 +2509,9 @@ pub async fn post_trace_message_route(
     let draft_context = crate::entities_v2::message::draft_context::prepare(
         user_id,
         Some(trace_id),
-        payload.recipient_user_id.filter(|_| {
-            recipient_is_service_mentor && message_type == MessageType::Question
-        }),
+        payload
+            .recipient_user_id
+            .filter(|_| recipient_is_service_mentor && message_type == MessageType::Question),
         payload.expected_version_integer,
         payload.writing_thread_id,
         &payload.content,
@@ -2623,7 +2667,11 @@ pub async fn post_trace_message_route(
         trace.user_id
     };
 
-    crate::entities_v2::message::routes::ensure_can_send_message(user_id, recipient_user_id, &pool)?;
+    crate::entities_v2::message::routes::ensure_can_send_message(
+        user_id,
+        recipient_user_id,
+        &pool,
+    )?;
 
     let reply_context = resolve_reply_context(
         payload.reply_to_message_id,

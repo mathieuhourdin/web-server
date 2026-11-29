@@ -346,7 +346,9 @@ pub async fn send_to_user(
     notification: PushNotification,
     pool: &DbPool,
 ) -> Result<PushDispatchResult, PpdcError> {
-    if super::automation::demo_owner(user_id, pool)?.is_some() { return Ok(PushDispatchResult::default()); }
+    if super::automation::demo_owner(user_id, pool)?.is_some() {
+        return Ok(PushDispatchResult::default());
+    }
     let devices = Device::find_active_fcm_targets_for_user(user_id, pool)?;
     send_to_devices(devices, notification, pool).await
 }
@@ -356,7 +358,9 @@ pub async fn send_to_mobile_user(
     notification: PushNotification,
     pool: &DbPool,
 ) -> Result<PushDispatchResult, PpdcError> {
-    if super::automation::demo_owner(user_id, pool)?.is_some() { return Ok(PushDispatchResult::default()); }
+    if super::automation::demo_owner(user_id, pool)?.is_some() {
+        return Ok(PushDispatchResult::default());
+    }
     let devices = Device::find_active_mobile_fcm_targets_for_user(user_id, pool)?;
     send_to_devices(devices, notification, pool).await
 }
@@ -366,7 +370,9 @@ pub async fn send_silent_to_mobile_user(
     notification: SilentPush,
     pool: &DbPool,
 ) -> Result<PushDispatchResult, PpdcError> {
-    if super::automation::demo_owner(user_id, pool)?.is_some() { return Ok(PushDispatchResult::default()); }
+    if super::automation::demo_owner(user_id, pool)?.is_some() {
+        return Ok(PushDispatchResult::default());
+    }
     let devices = Device::find_active_mobile_fcm_targets_for_user(user_id, pool)?;
     let mut result = PushDispatchResult {
         attempted_count: devices.len(),
@@ -489,7 +495,12 @@ pub(crate) async fn conversation_member_added_notification(
 ) -> PushNotification {
     let avatar_url = sender_avatar_url(actor, pool).await;
     build_conversation_member_added_notification(
-        conversation_id, actor.id, &actor.display_name(), conversation_title, avatar_url, joined_at,
+        conversation_id,
+        actor.id,
+        &actor.display_name(),
+        conversation_title,
+        avatar_url,
+        joined_at,
     )
 }
 
@@ -507,7 +518,10 @@ fn build_conversation_member_added_notification(
         ("conversation_kind".into(), "group".into()),
         ("actor_user_id".into(), actor_user_id.to_string()),
         ("actor_display_name".into(), actor_display_name.to_owned()),
-        ("event_timestamp".into(), joined_at.and_utc().timestamp_millis().to_string()),
+        (
+            "event_timestamp".into(),
+            joined_at.and_utc().timestamp_millis().to_string(),
+        ),
     ]);
     let title = conversation_title.map(str::trim).filter(|s| !s.is_empty());
     if let Some(title) = title {
@@ -518,7 +532,8 @@ fn build_conversation_member_added_notification(
     }
     PushNotification {
         title: actor_display_name.to_owned(),
-        body: title.map(|title| format!("vous a ajouté·e à « {title} »"))
+        body: title
+            .map(|title| format!("vous a ajouté·e à « {title} »"))
             .unwrap_or_else(|| "vous a ajouté·e à une conversation".into()),
         data,
         thread_id: Some(conversation_id.to_string()),
@@ -541,16 +556,30 @@ pub(crate) async fn message_received_notification(
         data.insert("sender_avatar_url".to_string(), avatar_url);
     }
     data.insert("message_id".to_string(), message.id.to_string());
-    data.insert("conversation_id".to_string(),message.conversation_id.to_string());
-    data.insert("conversation_kind".to_string(),if message.recipient_user_id.is_some(){"direct"}else{"group"}.to_string());
-    data.insert("message_position".to_string(),message.position.to_string());
+    data.insert(
+        "conversation_id".to_string(),
+        message.conversation_id.to_string(),
+    );
+    data.insert(
+        "conversation_kind".to_string(),
+        if message.recipient_user_id.is_some() {
+            "direct"
+        } else {
+            "group"
+        }
+        .to_string(),
+    );
+    data.insert("message_position".to_string(), message.position.to_string());
     data.insert(
         // `message_type` is reserved by FCM and makes the entire data payload invalid.
         "hupo_message_type".to_string(),
         message.message_type.to_db().to_ascii_lowercase(),
     );
     data.insert("message_content".to_string(), message.notification_text());
-    data.insert("message_image_count".to_string(), message.images.len().to_string());
+    data.insert(
+        "message_image_count".to_string(),
+        message.images.len().to_string(),
+    );
     data.insert(
         "message_timestamp".to_string(),
         message.created_at.and_utc().timestamp_millis().to_string(),
@@ -572,7 +601,11 @@ pub(crate) async fn trace_plume_received_notification(
     let actor = User::find(&actor_user_id, pool)?;
     let avatar_url = sender_avatar_url(&actor, pool).await;
     Ok(build_trace_plume_notification(
-        trace.id, &trace.title, actor.id, &actor.display_name(), avatar_url,
+        trace.id,
+        &trace.title,
+        actor.id,
+        &actor.display_name(),
+        avatar_url,
         super::mailer::trace_url(trace.id),
     ))
 }
@@ -621,7 +654,10 @@ pub(crate) async fn message_reaction_notification(
         "message_reaction_updated".to_string(),
     );
     data.insert("message_id".to_string(), message.id.to_string());
-    data.insert("conversation_id".to_string(),message.conversation_id.to_string());
+    data.insert(
+        "conversation_id".to_string(),
+        message.conversation_id.to_string(),
+    );
     data.insert("emoji".to_string(), reaction.emoji.clone());
     data.insert("reactor_user_id".to_string(), reactor.id.to_string());
     data.insert("reactor_display_name".to_string(), reactor.display_name());
@@ -635,8 +671,11 @@ pub(crate) async fn message_reaction_notification(
         "message_sender_user_id".to_string(),
         message.sender_user_id.to_string(),
     );
-    if let Some(recipient)=message.recipient_user_id {
-        data.insert("message_recipient_user_id".to_string(),recipient.to_string());
+    if let Some(recipient) = message.recipient_user_id {
+        data.insert(
+            "message_recipient_user_id".to_string(),
+            recipient.to_string(),
+        );
     }
     data.insert(
         "message_content_preview".to_string(),
@@ -853,13 +892,16 @@ pub(crate) async fn post_published_notification(
     );
     data.insert(
         "distributed_at".to_string(),
-        post.last_distribution_at.or(post.publishing_date)
+        post.last_distribution_at
+            .or(post.publishing_date)
             .unwrap_or(post.created_at)
             .and_utc()
             .timestamp_millis()
             .to_string(),
     );
-    if let Some(id)=post.last_distribution_event_id { data.insert("distribution_event_id".into(),id.to_string()); }
+    if let Some(id) = post.last_distribution_event_id {
+        data.insert("distribution_event_id".into(), id.to_string());
+    }
     if let Some(asset_id) = projection.cover_image_asset_id {
         if let Some(url) = signed_asset_url(asset_id, pool, "post_cover_signed_url_failed").await {
             data.insert("cover_image_url".to_string(), url);
@@ -1072,22 +1114,42 @@ mod tests {
         let actor = Uuid::new_v4();
         let now = chrono::Utc::now().naive_utc();
         let notification = build_conversation_member_added_notification(
-            conversation, actor, "Mathieu", Some("Weekend"),
-            Some("https://example.invalid/avatar.jpg".into()), now,
+            conversation,
+            actor,
+            "Mathieu",
+            Some("Weekend"),
+            Some("https://example.invalid/avatar.jpg".into()),
+            now,
         );
         assert_eq!(notification.data["event_type"], "conversation_member_added");
-        assert_eq!(notification.data["conversation_id"], conversation.to_string());
+        assert_eq!(
+            notification.data["conversation_id"],
+            conversation.to_string()
+        );
         assert_eq!(notification.data["conversation_kind"], "group");
         assert_eq!(notification.data["actor_user_id"], actor.to_string());
         assert_eq!(notification.data["actor_display_name"], "Mathieu");
-        assert_eq!(notification.data["actor_avatar_url"], "https://example.invalid/avatar.jpg");
+        assert_eq!(
+            notification.data["actor_avatar_url"],
+            "https://example.invalid/avatar.jpg"
+        );
         assert_eq!(notification.data["conversation_title"], "Weekend");
-        assert_eq!(notification.data["event_timestamp"], now.and_utc().timestamp_millis().to_string());
+        assert_eq!(
+            notification.data["event_timestamp"],
+            now.and_utc().timestamp_millis().to_string()
+        );
         assert_eq!(notification.title, "Mathieu");
         assert_eq!(notification.body, "vous a ajouté·e à « Weekend »");
         assert_eq!(notification.thread_id, Some(conversation.to_string()));
         assert!(!notification.data.contains_key("message_id"));
-        let unnamed = build_conversation_member_added_notification(conversation, actor, "Mathieu", Some(" "), None, now);
+        let unnamed = build_conversation_member_added_notification(
+            conversation,
+            actor,
+            "Mathieu",
+            Some(" "),
+            None,
+            now,
+        );
         assert_eq!(unnamed.body, "vous a ajouté·e à une conversation");
         assert!(!unnamed.data.contains_key("actor_avatar_url"));
         assert!(!unnamed.data.contains_key("conversation_title"));
@@ -1114,14 +1176,23 @@ mod tests {
         let trace = Uuid::new_v4();
         let actor = Uuid::new_v4();
         let url = format!("https://app.hupo.fr/traces/{trace}");
-        let payload = build_trace_plume_notification(trace, "Une promenade", actor, "Mathieu",
-            Some("https://example.invalid/avatar.jpg".into()), url.clone());
+        let payload = build_trace_plume_notification(
+            trace,
+            "Une promenade",
+            actor,
+            "Mathieu",
+            Some("https://example.invalid/avatar.jpg".into()),
+            url.clone(),
+        );
         assert_eq!(payload.data["event_type"], "trace_plume_received");
         assert_eq!(payload.data["event"], "trace_plume_received");
         assert_eq!(payload.data["trace_id"], trace.to_string());
         assert_eq!(payload.data["actor_user_id"], actor.to_string());
         assert_eq!(payload.data["actor_display_name"], "Mathieu");
-        assert_eq!(payload.data["actor_avatar_url"], "https://example.invalid/avatar.jpg");
+        assert_eq!(
+            payload.data["actor_avatar_url"],
+            "https://example.invalid/avatar.jpg"
+        );
         assert_eq!(payload.data["trace_title"], "Une promenade");
         assert_eq!(payload.data["url"], url);
         assert_eq!(payload.thread_id, Some(trace.to_string()));

@@ -109,13 +109,24 @@ pub struct Message {
 impl Message {
     pub fn notification_text(&self) -> String {
         if self.content.trim().is_empty() && !self.images.is_empty() {
-            if self.images.len()==1 { "📷 Photo".into() } else { format!("📷 {} photos", self.images.len()) }
-        } else { self.content.clone() }
+            if self.images.len() == 1 {
+                "📷 Photo".into()
+            } else {
+                format!("📷 {} photos", self.images.len())
+            }
+        } else {
+            self.content.clone()
+        }
     }
 
-    pub fn direct_recipient(&self) -> Result<Uuid,crate::entities_v2::error::PpdcError> {
-        self.recipient_user_id.ok_or_else(||crate::entities_v2::error::PpdcError::new(
-            400,crate::entities_v2::error::ErrorType::ApiError,"This operation requires a direct message".into()))
+    pub fn direct_recipient(&self) -> Result<Uuid, crate::entities_v2::error::PpdcError> {
+        self.recipient_user_id.ok_or_else(|| {
+            crate::entities_v2::error::PpdcError::new(
+                400,
+                crate::entities_v2::error::ErrorType::ApiError,
+                "This operation requires a direct message".into(),
+            )
+        })
     }
 }
 

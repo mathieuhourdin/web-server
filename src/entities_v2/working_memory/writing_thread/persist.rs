@@ -2,13 +2,14 @@ use super::model::{ThreadView, WritingThread};
 use crate::{
     db::DbPool,
     entities_v2::{
+        derived_context::writing_atlas::similar_traces::Sources,
         error::{ErrorType, PpdcError},
         trace::Trace,
     },
 };
 use diesel::{
     prelude::*,
-    sql_types::{Array, BigInt, Nullable, Text, Uuid as SqlUuid},
+    sql_types::{Array, BigInt, Bool, Nullable, Text, Uuid as SqlUuid},
 };
 use uuid::Uuid;
 
@@ -33,10 +34,38 @@ pub fn owned(owner: Uuid, id: Uuid, conn: &mut PgConnection) -> Result<WritingTh
         .optional()?
         .ok_or_else(|| err(404, "Writing thread not found"))
 }
+
+pub(super) fn related_sources(
+    owner: Uuid,
+    id: Uuid,
+    conn: &mut PgConnection,
+) -> Result<Sources, PpdcError> {
+    #[derive(QueryableByName)]
+    struct Member {
+        #[diesel(sql_type=SqlUuid)]
+        trace_id: Uuid,
+        #[diesel(sql_type=Bool)]
+        is_counted: bool,
+    }
+    owned(owner, id, conn)?;
+    let members = diesel::sql_query(
+        "SELECT trace_id, is_counted FROM writing_thread_traces WHERE thread_id=$1 ORDER BY position",
+    )
+    .bind::<SqlUuid, _>(id)
+    .load::<Member>(conn)?;
+    Ok(Sources {
+        anchors: members
+            .iter()
+            .filter(|member| member.is_counted)
+            .map(|member| member.trace_id)
+            .collect(),
+        excluded: members.into_iter().map(|member| member.trace_id).collect(),
+    })
+}
 const VIEW_FROM: &str =
     " FROM writing_threads w LEFT JOIN traces latest ON latest.id=w.latest_trace_id
     LEFT JOIN traces start ON start.id=w.start_trace_id";
-const VIEW_SELECT:&str="SELECT w.*,COALESCE(latest.journal_id,start.journal_id) AS journal_id,
+const VIEW_SELECT: &str = "SELECT w.*,COALESCE(latest.journal_id,start.journal_id) AS journal_id,
     CASE WHEN latest.status='FINALIZED' THEN latest.title ELSE NULL END AS latest_trace_title,
     COALESCE(latest.status='FINALIZED' AND NOT latest.is_encrypted,FALSE) AS can_continue";
 pub fn view(owner: Uuid, id: Uuid, pool: &DbPool) -> Result<ThreadView, PpdcError> {
@@ -107,8 +136,10 @@ pub fn traces(
 ) -> Result<(Vec<Trace>, i64), PpdcError> {
     let mut conn = pool.get()?;
     owned(owner, id, &mut conn)?;
-    let total=diesel::sql_query("SELECT trace_count AS count FROM writing_threads WHERE id=$1")
-        .bind::<SqlUuid,_>(id).get_result::<Count>(&mut conn)?.count;
+    let total = diesel::sql_query("SELECT trace_count AS count FROM writing_threads WHERE id=$1")
+        .bind::<SqlUuid, _>(id)
+        .get_result::<Count>(&mut conn)?
+        .count;
     let ids = diesel::sql_query(
         "SELECT trace_id AS id FROM writing_thread_traces
         WHERE thread_id=$1 AND is_counted ORDER BY position OFFSET $2 LIMIT $3",

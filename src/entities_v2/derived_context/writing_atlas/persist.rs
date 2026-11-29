@@ -233,13 +233,39 @@ pub(super) fn try_claim_run(conn: &mut PgConnection) -> QueryResult<bool> {
         .map(|row| row.acquired)
 }
 
-pub(super) fn next_job(conn: &mut PgConnection) -> QueryResult<Option<Job>> {
+/// Held by whichever process may load BGE-M3: the persistent embedding worker
+/// for its lifetime, or a legacy one-shot run that still embeds. Grouping-only
+/// runs take just the run lock above, so they coexist with the worker.
+pub(super) fn try_claim_embedding_owner(conn: &mut PgConnection) -> QueryResult<bool> {
+    #[derive(QueryableByName)]
+    struct LockRow {
+        #[diesel(sql_type = Bool)]
+        acquired: bool,
+    }
+    diesel::sql_query("SELECT pg_try_advisory_lock(2138600462, 920) AS acquired")
+        .get_result::<LockRow>(conn)
+        .map(|row| row.acquired)
+}
+
+/// With `complete_embeddings_only`, skip users whose finalized vectors are still
+/// missing: the persistent embedding worker owns them and marks the Atlas dirty
+/// when it is done, so grouping never publishes a partial snapshot.
+pub(super) fn next_job(
+    conn: &mut PgConnection,
+    complete_embeddings_only: bool,
+) -> QueryResult<Option<Job>> {
     diesel::sql_query(
         "WITH next AS (
             SELECT a.user_id
             FROM writing_atlases a JOIN users u ON u.id = a.user_id
             WHERE u.ai_features_enabled AND u.ai_features_enabled_by_admin
                 AND u.principal_type = 'HUMAN' AND u.is_platform_user
+                AND (NOT $4 OR NOT EXISTS (
+                    SELECT 1 FROM writing_atlas_eligible_traces t
+                    WHERE t.user_id = a.user_id AND NOT EXISTS (
+                        SELECT 1 FROM trace_embeddings e WHERE e.trace_id = t.id AND e.model_revision = $1
+                    )
+                ))
                 AND (a.dirty OR (a.snapshot IS NOT NULL AND NOT (a.snapshot @> '{\"umap_attempted\": true}'::jsonb)) OR EXISTS (
                     SELECT 1 FROM jsonb_array_elements(a.snapshot->'groups') AS g
                     WHERE jsonb_typeof(g.value->'ranked_traces') IS DISTINCT FROM 'array'
@@ -263,8 +289,52 @@ pub(super) fn next_job(conn: &mut PgConnection) -> QueryResult<Option<Job>> {
     .bind::<Text, _>(MODEL_REVISION)
     .bind::<Text, _>(FINE_GROUPING_REVISION)
     .bind::<Text, _>(FINE_GROUP_LABEL_REVISION)
+    .bind::<Bool, _>(complete_embeddings_only)
     .get_result(conn)
     .optional()
+}
+
+/// Next user with finalized traces lacking a current vector, for the persistent
+/// embedding worker. Rotates on its own column so it never disturbs the grouping
+/// order, and backs off a user whose inputs failed.
+pub(super) fn next_embedding_job(conn: &mut PgConnection) -> QueryResult<Option<Job>> {
+    diesel::sql_query(
+        "WITH next AS (
+            SELECT a.user_id FROM writing_atlases a
+            WHERE atlas_ai_user_eligible(a.user_id)
+                AND (a.embedding_retry_after IS NULL OR a.embedding_retry_after <= statement_timestamp())
+                AND EXISTS (
+                    SELECT 1 FROM writing_atlas_eligible_traces t
+                    WHERE t.user_id = a.user_id AND NOT EXISTS (
+                        SELECT 1 FROM trace_embeddings e WHERE e.trace_id = t.id AND e.model_revision = $1
+                    )
+                )
+            ORDER BY a.last_embedding_scan_at ASC NULLS FIRST, a.user_id
+            LIMIT 1 FOR UPDATE OF a SKIP LOCKED
+         )
+         UPDATE writing_atlases a SET last_embedding_scan_at = statement_timestamp()
+         FROM next WHERE a.user_id = next.user_id
+         RETURNING a.user_id, a.enrollment_id, a.revision",
+    )
+    .bind::<Text, _>(MODEL_REVISION)
+    .get_result(conn)
+    .optional()
+}
+
+pub(super) fn defer_embedding_job(
+    conn: &mut PgConnection,
+    job: &Job,
+    delay_seconds: i32,
+) -> QueryResult<()> {
+    diesel::sql_query(
+        "UPDATE writing_atlases SET embedding_retry_after = statement_timestamp() + make_interval(secs => $3)
+         WHERE user_id = $1 AND enrollment_id = $2",
+    )
+    .bind::<SqlUuid, _>(job.user_id)
+    .bind::<SqlUuid, _>(job.enrollment_id)
+    .bind::<Integer, _>(delay_seconds)
+    .execute(conn)
+    .map(drop)
 }
 
 pub(super) fn save_umap_attempt(
@@ -295,11 +365,7 @@ pub(super) fn missing(
 ) -> QueryResult<Vec<TraceInput>> {
     diesel::sql_query(
         "SELECT t.id, t.version_integer, left(coalesce(t.title, ''), 512) AS title,
-            CASE WHEN char_length(t.content) <= 20000 THEN t.content ELSE
-                left(t.content, 8000) || chr(10) || chr(10)
-                || substring(t.content from char_length(t.content) / 2 - 3000 for 6000)
-                || chr(10) || chr(10) || right(t.content, 6000)
-            END AS content
+            atlas_embedding_body(t.content) AS content
          FROM writing_atlas_eligible_traces t JOIN writing_atlases a ON a.user_id = t.user_id
          WHERE t.user_id = $1 AND a.enrollment_id = $2 AND NOT EXISTS (
              SELECT 1 FROM trace_embeddings e WHERE e.trace_id = t.id AND e.model_revision = $3
@@ -364,7 +430,8 @@ pub(super) fn save_embeddings(
         }
         if saved > 0 {
             diesel::sql_query(
-                "UPDATE writing_atlases SET dirty = true WHERE user_id = $1 AND enrollment_id = $2",
+                "UPDATE writing_atlases SET dirty = true, embedding_retry_after = NULL
+                 WHERE user_id = $1 AND enrollment_id = $2",
             )
             .bind::<SqlUuid, _>(job.user_id).bind::<SqlUuid, _>(job.enrollment_id)
             .execute(conn)?;

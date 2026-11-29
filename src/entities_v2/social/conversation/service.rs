@@ -233,40 +233,96 @@ pub fn change_member(
     role: Option<MemberRole>,
     pool: &DbPool,
 ) -> Result<(), PpdcError> {
-    pool.get()?.transaction(|conn| change_member_on_connection(actor,id,target,role,conn))
+    pool.get()?
+        .transaction(|conn| change_member_on_connection(actor, id, target, role, conn))
 }
 
-fn change_member_on_connection(actor:Uuid,id:Uuid,target:Uuid,role:Option<MemberRole>,conn:&mut PgConnection)->Result<(),PpdcError> {
-        let(c,m)=lock(actor,id,conn)?;
-        if c.kind!="GROUP" {return Err(invalid("Direct conversation membership is fixed; use mute instead"));}
-        if actor!=target || role.is_some() {group_admin(&c,&m)?;}
-        let target_member=diesel::sql_query("SELECT * FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL")
+fn change_member_on_connection(
+    actor: Uuid,
+    id: Uuid,
+    target: Uuid,
+    role: Option<MemberRole>,
+    conn: &mut PgConnection,
+) -> Result<(), PpdcError> {
+    let (c, m) = lock(actor, id, conn)?;
+    if c.kind != "GROUP" {
+        return Err(invalid(
+            "Direct conversation membership is fixed; use mute instead",
+        ));
+    }
+    if actor != target || role.is_some() {
+        group_admin(&c, &m)?;
+    }
+    let target_member=diesel::sql_query("SELECT * FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL")
             .bind::<SqlUuid,_>(id).bind::<SqlUuid,_>(target).get_result::<MembershipRow>(conn).optional()?;
-        let Some(target_member)=target_member else {return Ok(());};
-        if target_member.role=="ADMIN" && role!=Some(MemberRole::Admin) {
-            let others=diesel::sql_query("SELECT COUNT(*)::bigint AS count FROM conversation_members
-                WHERE conversation_id=$1 AND user_id<>$2 AND left_at IS NULL")
-                .bind::<SqlUuid,_>(id).bind::<SqlUuid,_>(target).get_result::<Count>(conn)?.count;
-            let admins=diesel::sql_query("SELECT COUNT(*)::bigint AS count FROM conversation_members
-                WHERE conversation_id=$1 AND user_id<>$2 AND role='ADMIN' AND left_at IS NULL")
-                .bind::<SqlUuid,_>(id).bind::<SqlUuid,_>(target).get_result::<Count>(conn)?.count;
-            if others>0 && admins==0 {return Err(invalid("Promote another administrator before leaving or demoting the last admin"));}
+    let Some(target_member) = target_member else {
+        return Ok(());
+    };
+    if target_member.role == "ADMIN" && role != Some(MemberRole::Admin) {
+        let others = diesel::sql_query(
+            "SELECT COUNT(*)::bigint AS count FROM conversation_members
+                WHERE conversation_id=$1 AND user_id<>$2 AND left_at IS NULL",
+        )
+        .bind::<SqlUuid, _>(id)
+        .bind::<SqlUuid, _>(target)
+        .get_result::<Count>(conn)?
+        .count;
+        let admins = diesel::sql_query(
+            "SELECT COUNT(*)::bigint AS count FROM conversation_members
+                WHERE conversation_id=$1 AND user_id<>$2 AND role='ADMIN' AND left_at IS NULL",
+        )
+        .bind::<SqlUuid, _>(id)
+        .bind::<SqlUuid, _>(target)
+        .get_result::<Count>(conn)?
+        .count;
+        if others > 0 && admins == 0 {
+            return Err(invalid(
+                "Promote another administrator before leaving or demoting the last admin",
+            ));
         }
-        if let Some(role)=role {
-            diesel::sql_query("UPDATE conversation_members SET role=$3 WHERE conversation_id=$1 AND user_id=$2")
-                .bind::<SqlUuid,_>(id).bind::<SqlUuid,_>(target).bind::<Text,_>(role.to_db()).execute(conn)?;
-        } else {
-            diesel::sql_query("UPDATE conversation_members SET left_at=NOW() WHERE conversation_id=$1 AND user_id=$2")
-                .bind::<SqlUuid,_>(id).bind::<SqlUuid,_>(target).execute(conn)?;
-        }
-        Ok(())
+    }
+    if let Some(role) = role {
+        diesel::sql_query(
+            "UPDATE conversation_members SET role=$3 WHERE conversation_id=$1 AND user_id=$2",
+        )
+        .bind::<SqlUuid, _>(id)
+        .bind::<SqlUuid, _>(target)
+        .bind::<Text, _>(role.to_db())
+        .execute(conn)?;
+    } else {
+        diesel::sql_query(
+            "UPDATE conversation_members SET left_at=NOW() WHERE conversation_id=$1 AND user_id=$2",
+        )
+        .bind::<SqlUuid, _>(id)
+        .bind::<SqlUuid, _>(target)
+        .execute(conn)?;
+    }
+    Ok(())
 }
 
-pub fn patch_member(actor:Uuid,id:Uuid,target:Uuid,input:PatchMember,pool:&DbPool)->Result<(),PpdcError> {
-    if input.role.is_none() && input.nickname.is_none() {return Err(invalid("Provide role and/or nickname"));}
-    let nickname=input.nickname.map(|value|value.map(|s|s.trim().to_string()).filter(|s|!s.is_empty()));
-    if nickname.as_ref().and_then(|s|s.as_ref()).is_some_and(|s|s.chars().count()>80 || s.chars().any(char::is_control)) {
-        return Err(invalid("nickname must not exceed 80 characters or contain control characters"));
+pub fn patch_member(
+    actor: Uuid,
+    id: Uuid,
+    target: Uuid,
+    input: PatchMember,
+    pool: &DbPool,
+) -> Result<(), PpdcError> {
+    if input.role.is_none() && input.nickname.is_none() {
+        return Err(invalid("Provide role and/or nickname"));
+    }
+    let nickname = input.nickname.map(|value| {
+        value
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    });
+    if nickname
+        .as_ref()
+        .and_then(|s| s.as_ref())
+        .is_some_and(|s| s.chars().count() > 80 || s.chars().any(char::is_control))
+    {
+        return Err(invalid(
+            "nickname must not exceed 80 characters or contain control characters",
+        ));
     }
     pool.get()?.transaction::<_,PpdcError,_>(|conn| {
         lock(actor,id,conn)?;
@@ -610,7 +666,9 @@ pub fn send(user: Uuid, id: Uuid, input: SendMessage, pool: &DbPool) -> Result<M
     {
         return Err(invalid("Groups currently support ordinary text messages and trace/post links, not mentor requests or attachments"));
     }
-    if (input.content.trim().is_empty() && input.image_attachment_ids.is_empty()) || input.content.chars().count() > 50_000 {
+    if (input.content.trim().is_empty() && input.image_attachment_ids.is_empty())
+        || input.content.chars().count() > 50_000
+    {
         return Err(invalid(
             "Message content must contain 1 to 50000 characters",
         ));

@@ -1,0 +1,12 @@
+{
+  "name": "handwritten-journal-traces-v1",
+  "cases": [
+    {
+      "id": "entry_1",
+      "images": ["images/entry_1_p1.jpg", "images/entry_1_p2.jpg"],
+      "expected_text": "ground_truth/entry_1.txt",
+      "language": "fr",
+      "notes": ["cursive", "crossed-out words"]
+    }
+  ]
+}

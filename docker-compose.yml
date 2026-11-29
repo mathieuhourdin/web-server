@@ -4,20 +4,32 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
-      - "3000:3000"
+      - "${WEB_SERVER_PORT:-3001}:3000"
     environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /root/.config/gcloud/application_default_credentials.json
       GCS_CONVERSATION_IMAGES_BUCKET: ${GCS_CONVERSATION_IMAGES_BUCKET:-}
     volumes:
       - ./:/usr/src/app
       - ./logs:/usr/src/app/logs
       - cargo-cache:/usr/local/cargo/registry
       - cargo-target:/usr/src/app/target
+      - ${GOOGLE_CLOUD_CONFIG_DIR:-/Users/mathieuhourdin/.config/gcloud-perso}:/root/.config/gcloud:ro
     command: bash -c "cargo watch -i logs -x 'run --bin web-server'"
   postgres_db:
-    image: postgres
+    image: postgres:17
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
-      - "5432:5432"
+      - "54320:5432"
     restart: always
     environment:
       POSTGRES_PASSWORD: "mysecretpassword"
@@ -28,6 +40,11 @@ services:
 
   nginx:
     build: ./nginx
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "80:80"
       - "8080:80"

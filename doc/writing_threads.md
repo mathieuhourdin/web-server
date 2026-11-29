@@ -92,6 +92,10 @@ end sets `can_continue` false; branch from an earlier eligible trace instead.
 - `GET /writing_threads/:id`
 - `GET /writing_threads/:id/traces?limit=20&offset=0`
 
+`GET /writing_threads/:id/related_traces?limit=10` suggests other owned Atlas
+traces without changing thread membership. See the [shared related-traces
+contract](writing_atlas.md#related-traces-from-several-sources).
+
 Collections use the existing paginated response shape. Thread traces are ordered
 from start to end; archived traces are traversed but not returned. The active draft
 is separate, available through `pending_trace_id` and the existing draft route.

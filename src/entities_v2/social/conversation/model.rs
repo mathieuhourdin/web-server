@@ -181,7 +181,7 @@ pub struct AddMembers {
 #[serde(deny_unknown_fields)]
 pub struct PatchMember {
     pub role: Option<MemberRole>,
-    #[serde(default, deserialize_with="crate::serde_helpers::double_option")]
+    #[serde(default, deserialize_with = "crate::serde_helpers::double_option")]
     pub nickname: Option<Option<String>>,
 }
 #[derive(Deserialize)]

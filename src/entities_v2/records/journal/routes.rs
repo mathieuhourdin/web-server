@@ -54,15 +54,24 @@ impl AllTracesExportQuery {
                 let values = raw.split(',').collect::<Vec<_>>();
                 if values.len() > 100 {
                     return Err(PpdcError::new(
-                        400, ErrorType::ApiError, "Select at most 100 journals".into(),
+                        400,
+                        ErrorType::ApiError,
+                        "Select at most 100 journals".into(),
                     ));
                 }
-                values.into_iter().map(|value| {
-                    Uuid::parse_str(value.trim()).map_err(|_| PpdcError::new(
-                        400, ErrorType::ApiError,
-                        "journal_ids must be a nonempty comma-separated list of UUIDs".into(),
-                    ))
-                }).collect()
+                values
+                    .into_iter()
+                    .map(|value| {
+                        Uuid::parse_str(value.trim()).map_err(|_| {
+                            PpdcError::new(
+                                400,
+                                ErrorType::ApiError,
+                                "journal_ids must be a nonempty comma-separated list of UUIDs"
+                                    .into(),
+                            )
+                        })
+                    })
+                    .collect()
             })
             .transpose()
     }
@@ -317,7 +326,7 @@ pub async fn get_user_journals_route(
         journal_type,
         &pool,
     )?;
-    let journals=Journal::hydrate_stats(journals,session_user_id,&pool)?;
+    let journals = Journal::hydrate_stats(journals, session_user_id, &pool)?;
     Ok(Json(PaginatedResponse::new(journals, pagination, total)))
 }
 
@@ -332,7 +341,7 @@ pub async fn get_shared_journals_route(
     let shared_ids = Journal::find_shared_ids_for_user(user_id, &pool)?;
     let (journals, total) =
         Journal::find_many_paginated(shared_ids, pagination.offset, pagination.limit, true, &pool)?;
-    let journals=Journal::hydrate_stats(journals,user_id,&pool)?;
+    let journals = Journal::hydrate_stats(journals, user_id, &pool)?;
     Ok(Json(PaginatedResponse::new(journals, pagination, total)))
 }
 
@@ -350,7 +359,7 @@ pub async fn get_recent_shared_journals_route(
         pagination.limit,
         &pool,
     )?;
-    let journals=Journal::hydrate_stats(journals,user_id,&pool)?;
+    let journals = Journal::hydrate_stats(journals, user_id, &pool)?;
     Ok(Json(PaginatedResponse::new(journals, pagination, total)))
 }
 
@@ -370,7 +379,7 @@ pub async fn get_user_recent_shared_journals_route(
         pagination.limit,
         &pool,
     )?;
-    let journals=Journal::hydrate_stats(journals,viewer_user_id,&pool)?;
+    let journals = Journal::hydrate_stats(journals, viewer_user_id, &pool)?;
     Ok(Json(PaginatedResponse::new(journals, pagination, total)))
 }
 
@@ -385,7 +394,7 @@ pub async fn get_journal_route(
     if !journal.user_can_read(user_id, &pool)? {
         return Err(PpdcError::unauthorized());
     }
-    Ok(Json(journal.with_stats(user_id,&pool)?))
+    Ok(Json(journal.with_stats(user_id, &pool)?))
 }
 
 #[debug_handler]
@@ -396,7 +405,7 @@ pub async fn post_journal_route(
 ) -> Result<Json<Journal>, PpdcError> {
     let user_id = session.user_id.ok_or_else(PpdcError::unauthorized)?;
     let journal = Journal::create(payload, user_id, &pool)?;
-    Ok(Json(journal.with_stats(user_id,&pool)?))
+    Ok(Json(journal.with_stats(user_id, &pool)?))
 }
 
 #[debug_handler]
@@ -444,7 +453,7 @@ pub async fn put_journal_route(
     }
 
     let journal = journal.update(&pool)?;
-    Ok(Json(journal.with_stats(user_id,&pool)?))
+    Ok(Json(journal.with_stats(user_id, &pool)?))
 }
 
 #[debug_handler]
@@ -570,9 +579,16 @@ pub async fn get_all_my_traces_export_route(
     let selection = params.selected_journal_ids()?;
     let mut journals = Journal::find_all_owned_by(user_id, &pool)?;
     if let Some(ids) = selection {
-        let owned = journals.iter().map(|journal| journal.id).collect::<HashSet<_>>();
+        let owned = journals
+            .iter()
+            .map(|journal| journal.id)
+            .collect::<HashSet<_>>();
         if !ids.is_subset(&owned) {
-            return Err(PpdcError::new(404, ErrorType::ApiError, "Journal not found".into()));
+            return Err(PpdcError::new(
+                404,
+                ErrorType::ApiError,
+                "Journal not found".into(),
+            ));
         }
         journals.retain(|journal| ids.contains(&journal.id));
     }
@@ -772,7 +788,13 @@ fn render_markdown_export(journal: &Journal, traces: &[Trace], messages: &[Messa
     out.push('\n');
 
     for trace in traces {
-        out.push_str(format!("export_generated_date: {}\n", trace.effective_datetime().and_utc().to_rfc3339()).as_str());
+        out.push_str(
+            format!(
+                "export_generated_date: {}\n",
+                trace.effective_datetime().and_utc().to_rfc3339()
+            )
+            .as_str(),
+        );
         out.push_str(trace.content.as_str());
         out.push('\n');
         out.push('\n');
@@ -807,7 +829,13 @@ fn render_text_export(journal: &Journal, traces: &[Trace], messages: &[Message])
     out.push('\n');
 
     for trace in traces {
-        out.push_str(format!("export_generated_date: {}\n", trace.effective_datetime().and_utc().to_rfc3339()).as_str());
+        out.push_str(
+            format!(
+                "export_generated_date: {}\n",
+                trace.effective_datetime().and_utc().to_rfc3339()
+            )
+            .as_str(),
+        );
         out.push_str(trace.title.as_str());
         out.push('\n');
         out.push_str(trace.content.as_str());

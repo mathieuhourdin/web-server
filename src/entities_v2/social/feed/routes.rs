@@ -61,7 +61,11 @@ pub async fn get_my_feed_route(
     )
     .await?;
     let (items, total) = find_my_feed_items_paginated(
-        user_id, params.sharing, pagination.offset, pagination.limit, &pool,
+        user_id,
+        params.sharing,
+        pagination.offset,
+        pagination.limit,
+        &pool,
     )?;
     Ok(Json(PaginatedResponse::new(items, pagination, total)))
 }

@@ -1,6 +1,6 @@
-pub mod model;
-pub mod images;
 pub mod events;
+pub mod images;
+pub mod model;
 mod notifications;
 pub mod routes;
 pub mod service;

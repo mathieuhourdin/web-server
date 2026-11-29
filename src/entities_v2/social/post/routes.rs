@@ -193,7 +193,7 @@ pub(crate) fn enqueue_post_published_notification_emails(
             scheduled_at,
         )
         .create(pool)?;
-        super::distribution_event::record_email(post,recipient.id,email.id,pool)?;
+        super::distribution_event::record_email(post, recipient.id, email.id, pool)?;
         email_ids.push(email.id);
     }
 
@@ -225,9 +225,14 @@ pub(crate) fn dispatch_post_published_notification_emails(
 }
 
 pub(crate) fn dispatch_post_published_notifications(post: &Post, pool: &DbPool) {
-    let Some(id)=post.last_distribution_event_id else {return};
-    let result=super::distribution_event::find(id,pool).and_then(|event|super::distribution_event::dispatch(&event,pool));
-    if let Err(err)=result {tracing::warn!(target:"notification",post_id=%post.id,error=%err.message,"distribution_event_dispatch_failed");}
+    let Some(id) = post.last_distribution_event_id else {
+        return;
+    };
+    let result = super::distribution_event::find(id, pool)
+        .and_then(|event| super::distribution_event::dispatch(&event, pool));
+    if let Err(err) = result {
+        tracing::warn!(target:"notification",post_id=%post.id,error=%err.message,"distribution_event_dispatch_failed");
+    }
 }
 
 pub(crate) fn dispatch_claimed_distribution_notifications(post: &Post, pool: &DbPool) {
@@ -785,15 +790,16 @@ pub async fn post_post_route(
         return Err(PpdcError::new(
             400,
             ErrorType::ApiError,
-            "Create a draft post and its grants before selecting notification recipients".to_string(),
+            "Create a draft post and its grants before selecting notification recipients"
+                .to_string(),
         ));
     }
     let mut new_post = NewPost::new(payload, session.user_id.unwrap());
-    let requested_status=new_post.status;
-    new_post.status=PostStatus::Draft;
+    let requested_status = new_post.status;
+    new_post.status = PostStatus::Draft;
     let mut post = new_post.create(&pool)?;
     post.apply_notification_options(options, &pool)?;
-    post.status=requested_status;
+    post.status = requested_status;
     let post = post.update(&pool)?;
     if post.status == PostStatus::Published {
         dispatch_post_published_notifications(&post, &pool);

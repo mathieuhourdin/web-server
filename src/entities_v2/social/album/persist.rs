@@ -322,7 +322,9 @@ impl Album {
         let mut conn = pool.get()?;
         let count = album_items::table
             .inner_join(
-                posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id.eq(album_items::trace_id.nullable()))),
+                posts::table.on(posts::publication_channel_id
+                    .is_null()
+                    .and(posts::source_trace_id.eq(album_items::trace_id.nullable()))),
             )
             .filter(album_items::album_id.eq(self.id))
             .filter(posts::id.eq_any(visible_post_ids))
@@ -363,7 +365,9 @@ impl Album {
         let album_ids = albums::table
             .inner_join(album_items::table.on(album_items::album_id.eq(albums::id)))
             .inner_join(
-                posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id.eq(album_items::trace_id.nullable()))),
+                posts::table.on(posts::publication_channel_id
+                    .is_null()
+                    .and(posts::source_trace_id.eq(album_items::trace_id.nullable()))),
             )
             .filter(albums::owner_user_id.eq(owner_user_id))
             .filter(albums::visibility.eq(AlbumVisibility::Published.to_db()))
@@ -406,7 +410,9 @@ impl Album {
             let visible_post_ids = PostGrant::find_visible_post_ids_for_user(viewer_user_id, pool)?;
             album_items::table
                 .inner_join(
-                    posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id.eq(album_items::trace_id.nullable()))),
+                    posts::table.on(posts::publication_channel_id
+                        .is_null()
+                        .and(posts::source_trace_id.eq(album_items::trace_id.nullable()))),
                 )
                 .filter(posts::id.eq_any(visible_post_ids))
                 .filter(posts::status.eq(PostStatus::Published.to_db()))
@@ -467,7 +473,9 @@ impl Album {
             }
             album_items::table
                 .inner_join(
-                    posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id.eq(album_items::trace_id.nullable()))),
+                    posts::table.on(posts::publication_channel_id
+                        .is_null()
+                        .and(posts::source_trace_id.eq(album_items::trace_id.nullable()))),
                 )
                 .filter(album_items::album_id.eq(self.id))
                 .filter(posts::id.eq_any(visible_post_ids.clone()))
@@ -550,12 +558,12 @@ impl Album {
             items.iter_mut().map(|i| &mut i.trace),
             pool,
         )?;
-    crate::entities_v2::trace::translation::hydrate_translations(
+        crate::entities_v2::trace::translation::hydrate_translations(
             viewer_user_id,
             items.iter_mut().map(|i| &mut i.trace),
             pool,
         )?;
-    crate::entities_v2::trace::plume::hydrate(
+        crate::entities_v2::trace::plume::hydrate(
             viewer_user_id,
             items.iter_mut().map(|i| &mut i.trace),
             pool,

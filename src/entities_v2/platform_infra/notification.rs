@@ -181,16 +181,23 @@ fn enqueue_weekly_recap_feedback_email(
 }
 
 pub fn spawn_message_received_notification(message: Message, pool: DbPool) {
-    let Some(recipient_user_id)=message.recipient_user_id else {
-        crate::entities_v2::social::conversation::service::spawn_group_notification(message,pool);return;
+    let Some(recipient_user_id) = message.recipient_user_id else {
+        crate::entities_v2::social::conversation::service::spawn_group_notification(message, pool);
+        return;
     };
     if message.sender_user_id == recipient_user_id {
         return;
     }
 
     tokio::spawn(async move {
-        if !crate::entities_v2::social::conversation::service::notification_recipients(&message,&pool)
-            .map(|ids|ids.contains(&recipient_user_id)).unwrap_or(false) {return;}
+        if !crate::entities_v2::social::conversation::service::notification_recipients(
+            &message, &pool,
+        )
+        .map(|ids| ids.contains(&recipient_user_id))
+        .unwrap_or(false)
+        {
+            return;
+        }
         let mut push_sent = false;
         match push::message_received_notification(&message, &pool).await {
             Ok(notification) => {
@@ -268,14 +275,18 @@ pub fn spawn_trace_plume_received_notification(trace: Trace, actor_user_id: Uuid
             let recipient = User::find(&trace.user_id, &pool)?;
             if recipient.principal_type != UserPrincipalType::Human
                 || crate::entities_v2::user_block::UserBlock::exists_in_either_direction(
-                    actor_user_id, recipient.id, &pool,
+                    actor_user_id,
+                    recipient.id,
+                    &pool,
                 )?
             {
                 return Ok::<_, PpdcError>(push::PushDispatchResult::default());
             }
-            let notification = push::trace_plume_received_notification(&trace, actor_user_id, &pool).await?;
+            let notification =
+                push::trace_plume_received_notification(&trace, actor_user_id, &pool).await?;
             push::send_to_mobile_user(recipient.id, notification, &pool).await
-        }.await;
+        }
+        .await;
         match result {
             Ok(result) => info!(
                 target: "notification", trace_id = %trace.id, actor_user_id = %actor_user_id,
@@ -297,11 +308,27 @@ pub fn spawn_message_reaction_notification(
     reaction: MessageReaction,
     pool: DbPool,
 ) {
-    let recipient_user_id = if reaction.user_id==message.sender_user_id {
-        let Some(id)=message.recipient_user_id else {return;};id
-    } else {message.sender_user_id};
-    if recipient_user_id==reaction.user_id {return;}
-    if !crate::entities_v2::social::conversation::service::reaction_notification_allowed(&message,reaction.user_id,recipient_user_id,&pool).unwrap_or(false) {return;}
+    let recipient_user_id = if reaction.user_id == message.sender_user_id {
+        let Some(id) = message.recipient_user_id else {
+            return;
+        };
+        id
+    } else {
+        message.sender_user_id
+    };
+    if recipient_user_id == reaction.user_id {
+        return;
+    }
+    if !crate::entities_v2::social::conversation::service::reaction_notification_allowed(
+        &message,
+        reaction.user_id,
+        recipient_user_id,
+        &pool,
+    )
+    .unwrap_or(false)
+    {
+        return;
+    }
 
     tokio::spawn(async move {
         match push::message_reaction_notification(&message, &reaction, &pool).await {
@@ -345,10 +372,18 @@ pub fn spawn_weekly_recap_feedback_notification(
     feedback: Message,
     pool: DbPool,
 ) {
-    let Some(feedback_recipient)=feedback.recipient_user_id else{return;};
+    let Some(feedback_recipient) = feedback.recipient_user_id else {
+        return;
+    };
     tokio::spawn(async move {
-        if !crate::entities_v2::social::conversation::service::notification_recipients(&feedback,&pool)
-            .map(|ids|ids.contains(&feedback_recipient)).unwrap_or(false){return;}
+        if !crate::entities_v2::social::conversation::service::notification_recipients(
+            &feedback, &pool,
+        )
+        .map(|ids| ids.contains(&feedback_recipient))
+        .unwrap_or(false)
+        {
+            return;
+        }
 
         let push_sent = match push::message_received_notification(&feedback, &pool).await {
             Ok(notification) => {
@@ -437,10 +472,18 @@ pub fn spawn_daily_recap_feedback_push_notification(
     feedback: Message,
     pool: DbPool,
 ) {
-    let Some(feedback_recipient)=feedback.recipient_user_id else{return;};
+    let Some(feedback_recipient) = feedback.recipient_user_id else {
+        return;
+    };
     tokio::spawn(async move {
-        if !crate::entities_v2::social::conversation::service::notification_recipients(&feedback,&pool)
-            .map(|ids|ids.contains(&feedback_recipient)).unwrap_or(false){return;}
+        if !crate::entities_v2::social::conversation::service::notification_recipients(
+            &feedback, &pool,
+        )
+        .map(|ids| ids.contains(&feedback_recipient))
+        .unwrap_or(false)
+        {
+            return;
+        }
 
         match push::message_received_notification(&feedback, &pool).await {
             Ok(notification) => {
@@ -616,18 +659,19 @@ pub fn spawn_post_published_push_notification(
             }
         };
 
-        let recipient_ids = match crate::entities_v2::post::distribution_event::eligible_recipients(&post, &pool) {
-            Ok(recipient_ids) => recipient_ids,
-            Err(err) => {
-                warn!(
-                    target: "notification",
-                    post_id = %post.id,
-                    error = %err.message,
-                    "post_published_push_recipient_lookup_failed"
-                );
-                return;
-            }
-        };
+        let recipient_ids =
+            match crate::entities_v2::post::distribution_event::eligible_recipients(&post, &pool) {
+                Ok(recipient_ids) => recipient_ids,
+                Err(err) => {
+                    warn!(
+                        target: "notification",
+                        post_id = %post.id,
+                        error = %err.message,
+                        "post_published_push_recipient_lookup_failed"
+                    );
+                    return;
+                }
+            };
         if recipient_ids.is_empty() {
             return;
         }
@@ -654,11 +698,20 @@ pub fn spawn_post_published_push_notification(
             let Some(notification) = notification.as_ref() else {
                 continue;
             };
-            let Some(event_id)=post.last_distribution_event_id else {continue};
-            match crate::entities_v2::post::distribution_event::claim_push(event_id,recipient.id,&pool) {
-                Ok(true)=>{},
-                Ok(false)=>continue,
-                Err(err)=>{warn!(target:"notification",distribution_event_id=%event_id,error=%err.message,"distribution_push_claim_failed");continue;}
+            let Some(event_id) = post.last_distribution_event_id else {
+                continue;
+            };
+            match crate::entities_v2::post::distribution_event::claim_push(
+                event_id,
+                recipient.id,
+                &pool,
+            ) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(err) => {
+                    warn!(target:"notification",distribution_event_id=%event_id,error=%err.message,"distribution_push_claim_failed");
+                    continue;
+                }
             }
             match push::send_to_mobile_user(recipient.id, notification.clone(), &pool).await {
                 Ok(result) => {
@@ -669,7 +722,14 @@ pub fn spawn_post_published_push_notification(
                         {
                             warn!(target: "notification", post_id = %post.id, recipient_user_id = %recipient.id, error = %err.message, "publication_push_delivery_record_failed");
                         }
-                    } else if let Err(err)=crate::entities_v2::post::distribution_event::finish_push(event_id,recipient.id,false,&pool) {
+                    } else if let Err(err) =
+                        crate::entities_v2::post::distribution_event::finish_push(
+                            event_id,
+                            recipient.id,
+                            false,
+                            &pool,
+                        )
+                    {
                         warn!(target:"notification",distribution_event_id=%event_id,error=%err.message,"distribution_push_state_failed");
                     }
                     info!(
@@ -682,7 +742,12 @@ pub fn spawn_post_published_push_notification(
                     );
                 }
                 Err(err) => {
-                    let _=crate::entities_v2::post::distribution_event::finish_push(event_id,recipient.id,false,&pool);
+                    let _ = crate::entities_v2::post::distribution_event::finish_push(
+                        event_id,
+                        recipient.id,
+                        false,
+                        &pool,
+                    );
                     warn!(
                         target: "notification",
                         post_id = %post.id,
@@ -875,7 +940,9 @@ pub(crate) fn spawn_trace_reshared_push(
             )? {
                 return Ok(None);
             }
-            push::send_to_mobile_user(author_id, notification, &pool).await.map(Some)
+            push::send_to_mobile_user(author_id, notification, &pool)
+                .await
+                .map(Some)
         }
         .await;
         match result {

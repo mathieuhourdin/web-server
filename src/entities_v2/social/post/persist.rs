@@ -11,20 +11,24 @@ use super::model::{NewPost, Post, PostSourceRef, PostStatus};
 impl Post {
     pub fn update(self, pool: &DbPool) -> Result<Post, PpdcError> {
         let mut conn = pool.get()?;
-        diesel::update(posts::table.filter(posts::publication_channel_id.is_null()).filter(posts::id.eq(self.id)))
-            .set((
-                posts::source_trace_id.eq(self.source_trace_id),
-                posts::source_document_id.eq(self.source_document_id),
-                posts::source_album_id.eq(self.source_album_id),
-                posts::interaction_type.eq(self.interaction_type.to_db()),
-                posts::post_type.eq(self.post_type.to_db()),
-                posts::publishing_date.eq(self.publishing_date),
-                posts::status.eq(self.status.to_db()),
-                posts::user_id.eq(self.user_id),
-                posts::notification_mode.eq(self.notification_mode.to_db()),
-                posts::notification_user_ids.eq(&self.notification_user_ids),
-            ))
-            .execute(&mut conn)?;
+        diesel::update(
+            posts::table
+                .filter(posts::publication_channel_id.is_null())
+                .filter(posts::id.eq(self.id)),
+        )
+        .set((
+            posts::source_trace_id.eq(self.source_trace_id),
+            posts::source_document_id.eq(self.source_document_id),
+            posts::source_album_id.eq(self.source_album_id),
+            posts::interaction_type.eq(self.interaction_type.to_db()),
+            posts::post_type.eq(self.post_type.to_db()),
+            posts::publishing_date.eq(self.publishing_date),
+            posts::status.eq(self.status.to_db()),
+            posts::user_id.eq(self.user_id),
+            posts::notification_mode.eq(self.notification_mode.to_db()),
+            posts::notification_user_ids.eq(&self.notification_user_ids),
+        ))
+        .execute(&mut conn)?;
         Post::find_full(self.id, pool)
     }
 
@@ -58,8 +62,12 @@ impl Post {
             ));
         }
 
-        let deleted =
-            diesel::delete(posts::table.filter(posts::publication_channel_id.is_null()).filter(posts::id.eq(self.id))).execute(&mut conn)?;
+        let deleted = diesel::delete(
+            posts::table
+                .filter(posts::publication_channel_id.is_null())
+                .filter(posts::id.eq(self.id)),
+        )
+        .execute(&mut conn)?;
         if deleted == 0 {
             return Err(PpdcError::new(
                 404,

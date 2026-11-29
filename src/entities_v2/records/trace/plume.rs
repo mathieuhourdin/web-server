@@ -154,7 +154,9 @@ pub async fn put(
     .execute(&mut pool.get()?)?;
     if inserted > 0 {
         crate::entities_v2::platform_infra::notification::spawn_trace_plume_received_notification(
-            trace, viewer, pool.clone(),
+            trace,
+            viewer,
+            pool.clone(),
         );
     }
     summary(id, viewer, &pool).map(Json)

@@ -30,7 +30,6 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::enums::{EmailNotificationMode, HomeFocusView, JournalTheme, WeekAnalysisWeekday};
-use super::{enums::UserPrincipalType, MentorFeedbackStyle};
 use super::model::{
     create_bio_trace_for_user, create_high_level_projects_definition_trace_for_user,
     ensure_user_has_any_lens, ensure_user_has_default_journals, ensure_user_has_meta_journal,
@@ -39,6 +38,7 @@ use super::model::{
     UserSearchResult, UserSearchRow,
 };
 use super::purge_user;
+use super::{enums::UserPrincipalType, MentorFeedbackStyle};
 
 #[derive(QueryableByName)]
 struct SuggestedUserIdRow {
@@ -256,7 +256,9 @@ pub async fn get_users(
 
     let mut count_query = crate::schema::users::table.into_boxed();
     count_query = count_query.filter(crate::schema::users::is_test_account.eq(false));
-    count_query = count_query.filter(diesel::dsl::sql::<diesel::sql_types::Bool>(&format!("automation_user_discoverable(users.id,'{user_id}')")));
+    count_query = count_query.filter(diesel::dsl::sql::<diesel::sql_types::Bool>(&format!(
+        "automation_user_discoverable(users.id,'{user_id}')"
+    )));
     if let Some(principal_type) = params.principal_type {
         count_query = count_query.filter(crate::schema::users::principal_type.eq(principal_type));
     }
@@ -271,7 +273,9 @@ pub async fn get_users(
 
     let mut query = crate::schema::users::table.into_boxed();
     query = query.filter(crate::schema::users::is_test_account.eq(false));
-    query = query.filter(diesel::dsl::sql::<diesel::sql_types::Bool>(&format!("automation_user_discoverable(users.id,'{user_id}')")));
+    query = query.filter(diesel::dsl::sql::<diesel::sql_types::Bool>(&format!(
+        "automation_user_discoverable(users.id,'{user_id}')"
+    )));
     if let Some(principal_type) = params.principal_type {
         query = query.filter(crate::schema::users::principal_type.eq(principal_type));
     }

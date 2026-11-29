@@ -42,7 +42,10 @@ mod timeout_update_tests {
         for (payload, expected) in [
             (serde_json::json!({}), None),
             (serde_json::json!({"continues_trace_id": null}), Some(None)),
-            (serde_json::json!({"continues_trace_id": id}), Some(Some(id))),
+            (
+                serde_json::json!({"continues_trace_id": id}),
+                Some(Some(id)),
+            ),
         ] {
             let patch: PatchTraceDto = serde_json::from_value(payload.clone()).unwrap();
             let update: UpdateTraceDto = serde_json::from_value(payload).unwrap();
@@ -77,7 +80,7 @@ mod timeout_update_tests {
 #[derive(Deserialize)]
 pub struct NewTraceDto {
     #[serde(default)]
-    pub source_message_ids:Vec<Uuid>,
+    pub source_message_ids: Vec<Uuid>,
     #[serde(default)]
     pub writing_template_id: Option<Uuid>,
     #[serde(default)]
@@ -106,7 +109,7 @@ pub struct NewTraceDto {
 
 #[derive(Deserialize)]
 pub struct UpdateTraceDto {
-    pub source_message_ids:Option<Vec<Uuid>>,
+    pub source_message_ids: Option<Vec<Uuid>>,
     #[serde(default, deserialize_with = "crate::serde_helpers::double_option")]
     pub writing_template_id: Option<Option<Uuid>>,
     pub title: Option<String>,
@@ -131,7 +134,7 @@ pub struct UpdateTraceDto {
 
 #[derive(Deserialize)]
 pub struct PatchTraceDto {
-    pub source_message_ids:Option<Vec<Uuid>>,
+    pub source_message_ids: Option<Vec<Uuid>>,
     #[serde(default, deserialize_with = "crate::serde_helpers::double_option")]
     pub writing_template_id: Option<Option<Uuid>>,
     pub title: Option<String>,
@@ -154,8 +157,8 @@ pub struct PatchTraceDto {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Trace {
-    #[serde(default,skip_serializing_if="Option::is_none")]
-    pub source_message_ids:Option<Vec<Uuid>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_message_ids: Option<Vec<Uuid>>,
     pub id: Uuid,
     pub derived_from_trace_id: Option<Uuid>,
     #[serde(default)]
@@ -208,8 +211,8 @@ pub struct TraceContentImage {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct TraceListItem {
-    #[serde(default,skip_serializing_if="Option::is_none")]
-    pub source_message_ids:Option<Vec<Uuid>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_message_ids: Option<Vec<Uuid>>,
     pub id: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_trace_id: Option<Uuid>,
@@ -259,8 +262,8 @@ pub struct TraceListItem {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct TraceReadableView {
-    #[serde(default,skip_serializing_if="Option::is_none")]
-    pub source_message_ids:Option<Vec<Uuid>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_message_ids: Option<Vec<Uuid>>,
     pub id: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_trace_id: Option<Uuid>,
@@ -372,7 +375,7 @@ pub(crate) struct TraceRow {
 impl From<TraceRow> for Trace {
     fn from(row: TraceRow) -> Self {
         Trace {
-            source_message_ids:None,
+            source_message_ids: None,
             id: row.id,
             derived_from_trace_id: row.derived_from_trace_id,
             continues_trace_id: row.continues_trace_id,
@@ -963,7 +966,7 @@ impl Trace {
                         language_code,
                         writing_template_id,
                     )| Trace {
-                        source_message_ids:None,
+                        source_message_ids: None,
                         id,
                         derived_from_trace_id,
                         continues_trace_id,
@@ -1108,9 +1111,11 @@ impl Trace {
 
         let mut count_query = traces::table
             .left_join(
-                posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id
-                    .eq(traces::id.nullable())
-                    .and(posts::user_id.eq(traces::user_id)))),
+                posts::table.on(posts::publication_channel_id.is_null().and(
+                    posts::source_trace_id
+                        .eq(traces::id.nullable())
+                        .and(posts::user_id.eq(traces::user_id)),
+                )),
             )
             .filter(traces::user_id.eq(owner_user_id))
             .filter(traces::trace_type.eq(TraceType::UserTrace.to_db()))
@@ -1144,9 +1149,11 @@ impl Trace {
 
         let mut query = traces::table
             .left_join(
-                posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id
-                    .eq(traces::id.nullable())
-                    .and(posts::user_id.eq(traces::user_id)))),
+                posts::table.on(posts::publication_channel_id.is_null().and(
+                    posts::source_trace_id
+                        .eq(traces::id.nullable())
+                        .and(posts::user_id.eq(traces::user_id)),
+                )),
             )
             .filter(traces::user_id.eq(owner_user_id))
             .filter(traces::trace_type.eq(TraceType::UserTrace.to_db()))
@@ -1238,7 +1245,7 @@ impl Trace {
                     language_code,
                     writing_template_id,
                 )| TraceListItem {
-                    source_message_ids:None,
+                    source_message_ids: None,
                     id,
                     source_trace_id: None,
                     post_id,
@@ -1309,7 +1316,11 @@ impl Trace {
         };
 
         let mut count_query = traces::table
-            .inner_join(posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id.eq(traces::id.nullable()))))
+            .inner_join(
+                posts::table.on(posts::publication_channel_id
+                    .is_null()
+                    .and(posts::source_trace_id.eq(traces::id.nullable()))),
+            )
             .filter(traces::journal_id.eq(journal_id))
             .filter(traces::status.eq(TraceStatus::Finalized.to_db()))
             .filter(posts::status.eq(PostStatus::Published.to_db()))
@@ -1328,7 +1339,11 @@ impl Trace {
         let total = count_query.count().get_result::<i64>(&mut conn)?;
 
         let mut query = traces::table
-            .inner_join(posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id.eq(traces::id.nullable()))))
+            .inner_join(
+                posts::table.on(posts::publication_channel_id
+                    .is_null()
+                    .and(posts::source_trace_id.eq(traces::id.nullable()))),
+            )
             .filter(traces::journal_id.eq(journal_id))
             .filter(traces::status.eq(TraceStatus::Finalized.to_db()))
             .filter(posts::status.eq(PostStatus::Published.to_db()))
@@ -1396,7 +1411,7 @@ impl Trace {
                     language_code,
                     writing_template_id,
                 )| TraceListItem {
-                    source_message_ids:None,
+                    source_message_ids: None,
                     id,
                     source_trace_id: None,
                     post_id: Some(post_id),
@@ -1463,7 +1478,11 @@ impl Trace {
         };
 
         let mut query = traces::table
-            .inner_join(posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id.eq(traces::id.nullable()))))
+            .inner_join(
+                posts::table.on(posts::publication_channel_id
+                    .is_null()
+                    .and(posts::source_trace_id.eq(traces::id.nullable()))),
+            )
             .filter(traces::journal_id.eq(journal_id))
             .filter(traces::status.eq(TraceStatus::Finalized.to_db()))
             .filter(posts::status.eq(PostStatus::Published.to_db()))
@@ -1562,7 +1581,7 @@ struct CountRow {
 
 #[derive(Debug, Clone)]
 pub struct NewTrace {
-    pub source_message_ids:Vec<Uuid>,
+    pub source_message_ids: Vec<Uuid>,
     pub writing_template_id: Option<Uuid>,
     pub title: String,
     pub subtitle: String,
@@ -1592,7 +1611,7 @@ impl NewTrace {
         journal_id: Uuid,
     ) -> NewTrace {
         NewTrace {
-            source_message_ids:vec![],
+            source_message_ids: vec![],
             writing_template_id: None,
             title,
             subtitle,

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Writing modes · private Atlas experiment</title>
+<style>
+  :root{color-scheme:light dark;--bg:#f5f7f4;--paper:#fff;--ink:#1f2928;--quiet:#536460;--line:#d7e0da;--accent:#236b58}
+  @media(prefers-color-scheme:dark){:root{--bg:#151c19;--paper:#1b2420;--ink:#edf4ef;--quiet:#a8bab1;--line:#364a40;--accent:#86d0b6}}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.45 system-ui,sans-serif}
+  main{max-width:78rem;margin:auto;padding:1.4rem}h1,h2,h3,p{margin:.2rem 0 .55rem}h1{font-size:1.9rem}h2{font-size:1.2rem}h3{font-size:1rem}
+  section{margin-top:1.2rem}.quiet,small{color:var(--quiet)}.tag{font-size:.8rem;text-transform:uppercase;letter-spacing:.12em;color:var(--accent)}
+  .row,.controls,.ranks{display:grid;gap:1rem}.row{grid-template-columns:minmax(0,1.65fr) minmax(0,1fr)}
+  .controls{grid-template-columns:repeat(4,minmax(0,1fr));background:var(--paper);border:1px solid var(--line);border-radius:.55rem;padding:.75rem}
+  label{display:grid;gap:.3rem;color:var(--quiet)}select,button{font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:.35rem;padding:.35rem .55rem;min-width:0}
+  canvas{display:block;width:100%;height:24rem;background:var(--paper);border:1px solid var(--line);border-radius:.55rem}
+  canvas.short{height:12rem}.ranks{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+  .list{list-style:none;margin:0;padding:0;display:grid;gap:.25rem}.list button{width:100%;text-align:left;overflow-wrap:anywhere}
+  button:hover,button:focus-visible{border-color:var(--accent)}.selected{padding:.65rem .85rem;border-left:3px solid var(--accent);background:var(--paper);min-height:4rem;overflow-wrap:anywhere}
+  .excerpt{white-space:pre-wrap;color:var(--quiet);max-height:13rem;overflow:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+  th,td{text-align:left;padding:.34rem .4rem;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.numbers td:not(:first-child){text-align:right}
+  .table-wrap{overflow:auto}.legend{display:flex;flex-wrap:wrap;gap:.35rem .9rem;font-size:.85rem;margin:.35rem 0}
+  .swatch{display:inline-block;width:.65rem;height:.65rem;margin-right:.28rem;border-radius:50%}
+  @media(max-width:800px){.row{grid-template-columns:1fr}.controls{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:540px){main{padding:.9rem}.ranks{grid-template-columns:1fr}canvas{height:17rem}}
+</style>
+<main>
+  <header><p class="tag">Private · local experiment</p><h1>What are we doing when we write?</h1>
+    <p class="quiet" id="context"></p><p>These scores describe how the text reads, not how its author feels. They are not probabilities or diagnoses.</p></header>
+  <section class="controls" aria-label="Plot and ranking controls">
+    <label>Horizontal / ranking dimension<select id="axis-x"></select></label>
+    <label>Vertical dimension<select id="axis-y"></select></label>
+    <label>Scoring method<select id="method"></select></label>
+    <label>Journal<select id="journal"></select></label>
+  </section>
+  <section class="row" aria-label="Score plots">
+    <div><h2>Two dimensions at a time</h2><canvas id="scatter" role="img" aria-label="Trace scores on two selected dimensions"></canvas>
+      <div id="legend" class="legend"></div><small>Colors represent Atlas thematic groups, not writing modes. Select a dot or use the ranked lists to inspect it.</small></div>
+    <div><h2>Score distribution</h2><canvas class="short" id="histogram" role="img" aria-label="Histogram of scores"></canvas>
+      <h2 style="margin-top:1rem">By journal</h2><div class="table-wrap"><table class="numbers"><thead><tr><th>Journal</th><th>N</th><th>10%</th><th>Median</th><th>90%</th></tr></thead><tbody id="journals"></tbody></table></div></div>
+  </section>
+  <section aria-label="Trace inspection"><h2>Inspect a trace</h2><div id="selected" class="selected" aria-live="polite"></div></section>
+  <section class="ranks" aria-label="Ranked trace samples">
+    <div><h2>10 highest</h2><ol class="list" id="top"></ol></div>
+    <div><h2>Middle ranks</h2><ol class="list" id="middle"></ol></div>
+    <div><h2>10 lowest</h2><ol class="list" id="bottom"></ol></div>
+  </section>
+  <section class="row" aria-label="Method comparisons">
+    <div><h2>Rank agreement</h2><p class="quiet">All cached traces, selected ranking dimension.</p><div class="table-wrap"><table><thead><tr><th>Pair of methods</th><th>Spearman ρ</th><th>Shared top 10</th></tr></thead><tbody id="agreement"></tbody></table></div>
+      <p class="quiet" id="stability" style="margin-top:.7rem"></p>
+      <h3 style="margin-top:.8rem" id="moves-heading"></h3><ul class="list" id="rank-moves"></ul></div>
+    <div><h2>Held-out synthetic checks</h2><p class="quiet">Correctly ordered pairs, not accuracy on diary traces.</p><table class="numbers"><thead><tr><th>Method</th><th>Matched topic</th><th>Stress</th></tr></thead><tbody id="checks"></tbody></table></div>
+  </section>
+  <section><details><summary>Inspect the held-out pairs and score margins</summary><div id="pairs"></div></details></section>
+  <section><h2>Mixed modes</h2><p class="quiet">Each combined text should score above the single-mode controls on both axes.</p>
+    <div class="table-wrap"><table class="numbers"><thead><tr><th>Modes</th><th>Single word</th><th>Prototypes</th><th>Direction</th></tr></thead><tbody id="mixed"></tbody></table></div></section>
+</main>
+<script type="application/json" id="atlas-data">__ATLAS_DATA__</script>
+<script>
+(() => {
+  'use strict';
+  const data=JSON.parse(document.getElementById('atlas-data').textContent);
+  const byId=id=>document.getElementById(id);
+  const controls=['axis-x','axis-y','method','journal'].map(byId);
+  const [xControl,yControl,methodControl,journalControl]=controls;
+  const journalName=t=>t.journal||'(no journal)';
+  const journals=Array.from(new Set(data.traces.map(journalName))).sort();
+  const dims=Object.entries(data.dimensions);
+  const names=new Map(data.groups.map(group=>[group.id,group.name]));
+  let shown=[];let selected=null;let plotPoints=[];
+  const colors=matchMedia('(prefers-color-scheme: dark)');
+  const color=i=>i===null ? (colors.matches?'#9ba9a3':'#697972') : `hsl(${(i*137.508+151)%360} 62% ${colors.matches?67:40}%)`;
+  const format=n=>Number(n).toFixed(3);
+  const el=(name,text)=>{const node=document.createElement(name);if(text!==undefined) node.textContent=text;return node;};
+  const option=(select,value,label)=>{const node=el('option',label);node.value=value;select.append(node);};
+  for (const select of [xControl,yControl]) for (const [id,dimension] of dims) option(select,id,`${dimension.family} · ${dimension.label}`);
+  for (const [id,label] of Object.entries(data.methods)) option(methodControl,id,label);
+  option(journalControl,'','All journals');journals.forEach(name=>option(journalControl,name,name));
+  xControl.value='introspection';yControl.value='planning';methodControl.value='direction';
+  byId('context').textContent=`${data.cached_traces} cached traces · ${dims.length} dimensions · BGE-M3 · no new trace embeddings`;
+
+  function canvasInfo(id){
+    const canvas=byId(id),box=canvas.getBoundingClientRect(),dpr=devicePixelRatio||1;
+    canvas.width=Math.round(box.width*dpr);canvas.height=Math.round(box.height*dpr);
+    const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);
+    return {ctx,w:box.width,h:box.height,ink:getComputedStyle(canvas).color,line:getComputedStyle(canvas).borderTopColor};
+  }
+  function extent(values){const lo=Math.min(...values),hi=Math.max(...values);return lo===hi?[lo-.015,hi+.015]:[lo,hi];}
+  function plot(){
+    const {ctx,w,h,ink,line}=canvasInfo('scatter'),method=methodControl.value;
+    const xd=data.dimensions[xControl.value],yd=data.dimensions[yControl.value],xs=xd.scores[method],ys=yd.scores[method];
+    const [xlo,xhi]=extent(xs),[ylo,yhi]=extent(ys),left=57,top=16,right=w-16,bottom=h-46;
+    const sx=v=>left+(v-xlo)/(xhi-xlo)*(right-left),sy=v=>bottom-(v-ylo)/(yhi-ylo)*(bottom-top);
+    ctx.font='12px system-ui';ctx.fillStyle=ink;ctx.strokeStyle=line;
+    for(let tick=0;tick<=4;tick++){
+      const x=xlo+tick*(xhi-xlo)/4,y=ylo+tick*(yhi-ylo)/4,px=sx(x),py=sy(y);
+      ctx.beginPath();ctx.moveTo(px,top);ctx.lineTo(px,bottom);ctx.moveTo(left,py);ctx.lineTo(right,py);ctx.stroke();
+      ctx.textAlign='center';ctx.fillText(format(x),px,bottom+15);ctx.textAlign='right';ctx.fillText(format(y),left-5,py+4);
+    }
+    ctx.textAlign='center';ctx.fillText(xd.label,(left+right)/2,h-10);
+    ctx.save();ctx.translate(13,(top+bottom)/2);ctx.rotate(-Math.PI/2);ctx.fillText(yd.label,0,0);ctx.restore();
+    plotPoints=shown.map(i=>({i,x:sx(xs[i]),y:sy(ys[i])}));
+    for(const p of plotPoints){ctx.beginPath();ctx.fillStyle=color(data.traces[p.i].group);ctx.globalAlpha=p.i===selected?1:.58;ctx.arc(p.x,p.y,p.i===selected?5:3,0,2*Math.PI);ctx.fill();}
+    ctx.globalAlpha=1;
+  }
+  function histogram(){
+    const {ctx,w,h,ink,line}=canvasInfo('histogram'),values=data.dimensions[xControl.value].scores[methodControl.value];
+    const [lo,hi]=extent(values),bins=Array(18).fill(0),left=29,right=w-13,bottom=h-29;
+    for(const i of shown) bins[Math.min(17,Math.floor((values[i]-lo)/(hi-lo)*18))]++;
+    const peak=Math.max(1,...bins),step=(right-left)/bins.length;
+    ctx.strokeStyle=line;ctx.beginPath();ctx.moveTo(left,10);ctx.lineTo(left,bottom);ctx.lineTo(right,bottom);ctx.stroke();
+    ctx.fillStyle=getComputedStyle(byId('histogram')).getPropertyValue('--accent');
+    bins.forEach((n,i)=>{const bar=n/peak*(bottom-10);ctx.fillRect(left+i*step,bottom-bar,Math.max(0,step-1),bar);});
+    ctx.fillStyle=ink;ctx.font='12px system-ui';ctx.textAlign='right';ctx.fillText(String(peak),left-4,16);
+    ctx.textAlign='left';ctx.fillText(format(lo),left,bottom+16);ctx.textAlign='right';ctx.fillText(format(hi),right,bottom+16);
+  }
+  const quantile=(ordered,p)=>{const position=(ordered.length-1)*p,i=Math.floor(position),weight=position-i;return ordered[i]*(1-weight)+ordered[Math.min(i+1,ordered.length-1)]*weight;};
+  function addRow(body,values){const row=el('tr');values.forEach((value,i)=>row.append(el(i===0?'th':'td',value)));body.append(row);}
+  function inspect(i){
+    selected=i;const t=data.traces[i],d=data.dimensions[xControl.value],y=data.dimensions[yControl.value],method=methodControl.value;
+    const box=byId('selected');box.replaceChildren(el('strong',t.title||'(Untitled)'),
+      el('p',`${t.date} · ${journalName(t)} · ${names.get(t.group)||'Ungrouped'} · ${d.label}: ${format(d.scores[method][i])} · ${y.label}: ${format(y.scores[method][i])}`),el('p',t.excerpt));
+    box.lastElementChild.className='excerpt';plot();
+  }
+  function ranking(id,order,values){
+    const list=byId(id);list.replaceChildren();
+    for(const i of order){const t=data.traces[i],item=el('li'),button=el('button',`${format(values[i])} · ${t.title||'(Untitled)'}`);
+      button.type='button';button.addEventListener('click',()=>inspect(i));item.append(button);list.append(item);}
+  }
+  function update(){
+    const d=data.dimensions[xControl.value],method=methodControl.value,values=d.scores[method],journal=journalControl.value;
+    shown=data.traces.map((_,i)=>i).filter(i=>!journal||journalName(data.traces[i])===journal);
+    const order=shown.slice().sort((a,b)=>values[b]-values[a]||a-b);
+    const middle=[.25,.35,.45,.55,.65,.75].map(p=>order[Math.round((order.length-1)*p)]).filter(i=>i!==undefined);
+    ranking('top',order.slice(0,10),values);ranking('middle',Array.from(new Set(middle)),values);ranking('bottom',order.slice(-10).reverse(),values);
+    const journalTable=byId('journals');journalTable.replaceChildren();
+    for(const name of journals){const scores=values.filter((_,i)=>journalName(data.traces[i])===name).sort((a,b)=>a-b);
+      addRow(journalTable,[name,scores.length,...[.1,.5,.9].map(p=>format(quantile(scores,p)))]);}
+    const agreement=byId('agreement');agreement.replaceChildren();
+    for(const item of d.rank_agreement) addRow(agreement,[`${data.methods[item.left]} vs ${data.methods[item.right]}`,format(item.spearman),item.top_10_overlap]);
+    byId('stability').textContent='Worst rank correlation after dropping one anchor pair: '+Object.entries(d.anchor_stability).map(([method,rho])=>`${data.methods[method]} ${format(rho)}`).join(' · ');
+    const compare=method==='direction'?'prototype':'direction',compareScores=d.scores[compare];
+    const otherOrder=shown.slice().sort((a,b)=>compareScores[b]-compareScores[a]||a-b);
+    const otherRanks=new Map(otherOrder.map((i,rank)=>[i,rank+1]));
+    const movers=order.map((i,rank)=>({i,current:rank+1,other:otherRanks.get(i)}))
+      .sort((a,b)=>Math.abs(b.current-b.other)-Math.abs(a.current-a.other)).slice(0,5);
+    byId('moves-heading').textContent=`Largest rank changes vs ${data.methods[compare]}`;
+    const moves=byId('rank-moves');moves.replaceChildren();
+    for(const item of movers){const li=el('li'),button=el('button',`#${item.current} ↔ #${item.other} · ${data.traces[item.i].title||'(Untitled)'}`);
+      button.type='button';button.addEventListener('click',()=>inspect(item.i));li.append(button);moves.append(li);}
+    const checks=byId('checks');checks.replaceChildren();
+    for(const [id,label] of Object.entries(data.methods)){const a=d.validation_summary[id],b=d.stress_summary[id];
+      addRow(checks,[label,`${a.wins}/${a.pairs}`,b.pairs?`${b.wins}/${b.pairs}`:'—']);}
+    const pairs=byId('pairs');pairs.replaceChildren();
+    for(const p of [...d.validation,...d.stress]){const heading=el('h3','Expected higher ↔ comparison');
+      pairs.append(heading,el('p',p.positive),el('p',p.comparison),el('small',Object.entries(p.margins).map(([k,v])=>`${data.methods[k]}: ${format(v)}`).join(' · ')));}
+    const legend=byId('legend');legend.replaceChildren();
+    const visibleGroups=new Set(shown.map(i=>data.traces[i].group));
+    const counts=Array.from(visibleGroups).map(id=>[id,shown.filter(i=>data.traces[i].group===id).length]).sort((a,b)=>b[1]-a[1]);
+    for(const [id] of counts.slice(0,6)){const item=el('span'),swatch=el('span');swatch.className='swatch';swatch.style.backgroundColor=color(id);
+      item.append(swatch,document.createTextNode(names.get(id)||'Ungrouped'));legend.append(item);}
+    if(counts.length>6) legend.append(el('span',`+${counts.length-6} groups`));
+    if(order.length) inspect(shown.includes(selected)?selected:order[0]);
+    else {selected=null;byId('selected').textContent='No matching traces.';plot();}
+    histogram();
+  }
+  byId('scatter').addEventListener('click',event=>{const box=event.currentTarget.getBoundingClientRect(),x=event.clientX-box.left,y=event.clientY-box.top;
+    let best=null,dist=11*11;for(const p of plotPoints){const d=(p.x-x)**2+(p.y-y)**2;if(d<dist){best=p;dist=d;}}if(best) inspect(best.i);});
+  controls.forEach(control=>control.addEventListener('change',update));
+  window.addEventListener('resize',()=>{plot();histogram();});colors.addEventListener('change',update);
+  for(const row of data.mixed_validation.cases) addRow(byId('mixed'),[`${row.left} + ${row.right}`,
+    ...Object.keys(data.methods).map(method=>row.margins[method].map(format).join(' / '))]);
+  update();
+})();
+</script>
+</html>

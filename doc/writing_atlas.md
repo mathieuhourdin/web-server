@@ -151,3 +151,105 @@ saved memberships and eligible trace dates; no model calls or stored
 aggregates. Invalid dates, timezone, or series IDs return 400. A missing or
 disabled Atlas returns 404. A stale or incomplete snapshot returns 409 with
 `snapshot_changed`, `atlas_pending`, or `snapshot_refresh_pending`.
+
+## Related traces
+
+```http
+GET /traces/<trace-id>/related?limit=5
+```
+
+Private to the trace author. `limit` defaults to 5 and accepts 1–10. A 200
+response is an object with an `items` array, sorted most similar first:
+
+```json
+{
+  "items": [
+    {
+      "trace_id": "<uuid>",
+      "title": "Notes on the same subject",
+      "finalized_at": "2026-11-29T10:30:00Z",
+      "similarity": 0.82
+    }
+  ]
+}
+```
+
+`title` is nullable. `similarity` is cosine similarity, not a confidence
+percentage. Only matches above the server cutoff are included. Candidates
+are the trace author's own eligible traces from their current Atlas, including
+ungrouped traces, excluding the source trace. There are no persisted neighbor
+lists and no embedding vectors or trace bodies in the response.
+
+- No match, no eligible source embedding, or no complete Atlas yet: 200
+  `{"items":[]}`.
+
+The source may also be a **draft** of 500 or more characters. It then queries
+with its latest private projection (refreshed at most every ten minutes while
+the author writes) and the response adds:
+
+```json
+{
+  "items": [],
+  "draft_embedding": { "status": "ready", "embedded_at": "2026-11-29T10:30:00Z", "stale": true }
+}
+```
+
+`status` is `ready` (results come from the vector), `pending` (queued, no
+vector yet: `items` is empty) or `ineligible` (too short, encrypted, or AI
+disabled for embeddings: `items` is empty). `stale` means the draft changed
+since `embedded_at` and a refresh is queued; results still use the older
+vector. `embedded_at` is omitted until a vector exists. Candidates are still
+only finalized traces from the current Atlas; a draft is never a candidate.
+Finalized sources never include `draft_embedding`.
+- Unauthenticated: 401. Missing or not the author: 404. AI disabled: 403.
+- Invalid limit: 400. If otherwise ready but the database lacks pgvector:
+  503 with `details.code=related_traces_unavailable`.
+
+### Related traces from several sources
+
+`POST /traces/related` accepts a JSON body with 1–24 distinct, owned trace IDs.
+`limit` is optional, defaults to 10 and accepts 1–20.
+
+```json
+{"trace_ids":["<trace-uuid>","<another-trace-uuid>"],"limit":10}
+```
+
+`GET /writing_threads/:id/related_traces?limit=10` uses the same result format.
+It samples up to 24 eligible, finalized thread members across the chain when
+needed, but excludes **every** thread member from suggestions. The explicit
+selection route excludes every supplied ID, even if it lacks an embedding.
+
+```json
+{
+  "source_trace_count": 2,
+  "compared_source_count": 2,
+  "items": [{
+    "trace_id": "<candidate-uuid>",
+    "title": "An earlier note",
+    "finalized_at": "2026-11-14T10:00:00Z",
+    "similarity": 0.88,
+    "match_count": 2,
+    "supporting_traces": [
+      {"trace_id": "<trace-uuid>", "similarity": 0.88},
+      {"trace_id": "<another-trace-uuid>", "similarity": 0.79}
+    ]
+  }]
+}
+```
+
+The candidate pool is the caller's current Atlas sample, including ungrouped
+traces. Only eligible saved embeddings are used. `source_trace_count` counts
+the requested IDs or finalized, counted thread members; `compared_source_count`
+counts the eligible anchors actually scored. `similarity` is the strongest
+pair's cosine similarity, not a probability. Candidates rank by that match
+plus a small bonus for other strong matches. `match_count` counts distinct
+anchors above the cutoff; at most three are shown in `supporting_traces`.
+No new model calls, pgvector extension, or vector index are needed for these
+two routes.
+
+Returns `200` with an empty `items` list when there is no usable Atlas or no
+eligible anchor or match. Unknown or unowned inputs return `404`; disabled
+AI returns `403`. Duplicate or too many sources, an empty selection, or an
+invalid limit return `400`. An incomplete snapshot can return `409`
+(`snapshot_refresh_pending`); concurrent lookup saturation returns `503`
+(`related_traces_busy`).

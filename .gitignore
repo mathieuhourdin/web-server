@@ -12,3 +12,6 @@ prod/*
 
 *.env
 credentials/
+
+/logs
+.DS_Store

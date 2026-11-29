@@ -5,8 +5,8 @@ use crate::entities_v2::message::{MentorFeedbackMetadata, Message};
 use crate::entities_v2::user::User;
 use crate::openai_handler::{GptReasoningEffort, GptRequestConfig, GptVerbosity};
 use crate::work_analyzer::analysis_context::AnalysisContext;
-use crate::work_analyzer::MENTOR_OPENAI_MODEL;
 use crate::work_analyzer::mentor_style::with_mentor_feedback_style;
+use crate::work_analyzer::MENTOR_OPENAI_MODEL;
 use serde::{Deserialize, Serialize};
 
 use super::context::{build_day, build_week, MentorFeedbackPromptContext};

@@ -186,6 +186,9 @@ fn purpose(method: &str, path: &str, fallback: &str) -> String {
         ("GET","/me/writing_atlas")=>"Read the caller's private writing atlas. Follows the existing AI settings and initializes state on first access for eligible accounts. Returns {enabled,generated_at,atlas}; atlas is null until ready. No model is called on GET.",
         ("GET","/me/writing_atlas/projection")=>"Read snapshot-bound private Atlas coordinates using three group anchors or a cached UMAP. Requires snapshot=<generated_at>. Returns 409 for a changed snapshot or unavailable layout. Never returns raw embeddings or trace content.",
         ("GET","/me/writing_atlas/activity")=>"Compare finalized trace counts across Atlas groups and domains. Requires snapshot=<generated_at>. Accepts comma-separated series IDs and day/week/month buckets. Returns zero-filled series and a deduplicated Atlas total.",
+        ("GET","/traces/:id/related")=>"Author only. Find up to 10 related Atlas traces using exact cosine search; defaults to 5. Returns {items:[{trace_id,title,finalized_at,similarity}]}; for a draft also draft_embedding:{status:ready|pending|ineligible,embedded_at?,stale}, using its latest private projection as the query. AI settings apply; no embeddings or trace content returned.",
+        ("POST","/traces/related")=>"Author only. Find Atlas traces related to 1–24 supplied trace IDs. Returns ranked suggestions with evidence from the source traces. Excludes all sources; no model calls.",
+        ("GET","/writing_threads/:id/related_traces")=>"Owner only. Find Atlas traces related to a writing thread using up to 24 anchors across its progression. Excludes all thread members; no model calls.",
         ("GET","/me/writing_nudges/current")=>"Select or retrieve one stable, private writing nudge for the caller; returns {nudge:object|null}. Fetching does not record exposure. Independent of feed pagination and AI consent.",
         ("POST","/me/writing_nudges/:nudge_id/events")=>"Record shown, dismissed or opened for an owned writing suggestion. Idempotent 204; stale/unknown IDs are harmless no-ops. Does not change trace content or seen state.",
         ("GET","/admin/analytics/user_segments")=>"Current mutually exclusive user breakdown: churners, private writers, publishers, readers, other; lifetime writing counts and 30-day reading/writing inactivity. Admin only.",
@@ -310,7 +313,7 @@ pub async fn schema() -> Json<Value> {
                     "blogs"
                 } else if path.starts_with("/me/writing_nudges/") || path == "/admin/analytics/writing_nudges" {
                     "writing_nudges"
-                } else if path == "/me/writing_atlas" || path.starts_with("/me/writing_atlas/") {
+                } else if path == "/me/writing_atlas" || path.starts_with("/me/writing_atlas/") || matches!(path.as_str(), "/traces/:id/related" | "/traces/related") {
                     "writing_atlas"
                 } else if path.contains("writing_threads") {
                     "writing_threads"

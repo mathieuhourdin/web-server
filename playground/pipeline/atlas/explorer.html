@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Writing Atlas · Projection map</title>
+  <style>
+    :root {
+      color-scheme: light dark; --paper:#f5f7f3; --surface:#fff; --ink:#202924;
+      --muted:#4b5b52; --line:#d6dfd7; --a:#09765e; --b:#a64223; --c:#5e4ca1; --other:#566962;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --paper:#17211d; --surface:#202e27; --ink:#eef7f0; --muted:#adbbb2;
+              --line:#43574b; --a:#69d8ba; --b:#ffac91; --c:#c2aeff; --other:#b0c0b9; }
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:1rem/1.5 system-ui,sans-serif; }
+    main { max-width:76rem; margin:auto; padding:clamp(1rem,4vw,2.75rem); }
+    h1,h2,p { margin:0; overflow-wrap:anywhere; }
+    h1 { font:400 clamp(2.3rem,5vw,3.5rem)/1.1 ui-serif,Georgia,serif; margin:.35rem 0 .6rem; }
+    h2 { font-size:1.2rem; margin-bottom:.25rem; }
+    .quiet { color:var(--muted); font-size:.9rem; }
+    .private { color:var(--a); font-size:.84rem; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }
+    [hidden] { display:none !important; }
+    .anchors { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap:.8rem; margin:1.3rem 0 .9rem; }
+    .controls { display:flex; flex-wrap:wrap; align-items:end; gap:.8rem 1.5rem; margin-bottom:.9rem; }
+    label { display:block; font-weight:600; }
+    .pick { position:relative; margin-top:.25rem; }
+    .pick::after { content:""; position:absolute; right:.95rem; top:1rem; width:.42rem; height:.42rem; border:solid var(--muted); border-width:0 2px 2px 0; transform:rotate(45deg); pointer-events:none; }
+    select { appearance:none; width:100%; border-radius:.5rem; border:1px solid var(--line); padding:.5rem 2rem .5rem .65rem; background:var(--surface); color:var(--ink); font:inherit; }
+    .badge { display:inline-block; margin-right:.3rem; color:var(--tone); }
+    .range { min-width:min(100%,15rem); flex:1; max-width:24rem; }
+    .range input { width:100%; accent-color:var(--a); margin:.45rem 0 0; }
+    .date-range { display:flex; flex-wrap:wrap; align-items:end; gap:.55rem 1rem; padding:0;
+                  margin:0 0 .9rem; border:0; min-width:0; }
+    .date-range legend { padding:0; margin-bottom:.3rem; font-weight:600; }
+    .date-range input, .date-range button { max-width:100%; min-height:2.45rem; margin-top:.2rem;
+      border:1px solid var(--line); border-radius:.5rem; padding:.35rem .55rem; background:var(--surface);
+      color:var(--ink); font:inherit; }
+    .date-range button { cursor:pointer; }
+    .date-range button:disabled { cursor:default; opacity:.65; }
+    .date-error { flex-basis:100%; color:var(--b); }
+    .plot,.detail { border:1px solid var(--line); border-radius:.75rem; background:var(--surface); }
+    svg { display:block; width:100%; height:auto; }
+    .axis { stroke:var(--line); stroke-dasharray:3 5; }
+    .triangle { fill:none; stroke:var(--muted); stroke-width:1.1; stroke-dasharray:5 5; opacity:.65; }
+    .dot,.anchor { cursor:pointer; fill:var(--tone); }
+    .dot:hover,.dot:focus-visible,.anchor:hover,.anchor:focus-visible { opacity:1; stroke:var(--ink); stroke-width:2; outline:none; }
+    .anchor { stroke:var(--surface); stroke-width:2.2; }
+    .anchor-label { pointer-events:none; font:700 16px system-ui,sans-serif; fill:var(--tone);
+                    paint-order:stroke; stroke:var(--surface); stroke-width:3px; }
+    .detail { min-height:5rem; padding:.9rem 1rem; margin-top:.7rem; }
+    .detail p + p { margin-top:.35rem; }
+    .explanation { margin:.7rem 0 0; }
+    #warning { padding:2rem 1rem; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <span class="private">Offline · Private prototype</span>
+    <h1>Writing Atlas</h1>
+    <p class="quiet">Choose three group centers to define a plane through your writing.</p>
+  </header>
+  <div class="anchors" aria-label="Group anchors">
+    <div><label for="anchor-a"><span class="badge" style="--tone:var(--a)">A</span> First anchor</label>
+      <div class="pick"><select id="anchor-a"></select></div></div>
+    <div><label for="anchor-b"><span class="badge" style="--tone:var(--b)">B</span> Sets the horizontal axis</label>
+      <div class="pick"><select id="anchor-b"></select></div></div>
+    <div><label for="anchor-c"><span class="badge" style="--tone:var(--c)">C</span> Orients the plane</label>
+      <div class="pick"><select id="anchor-c"></select></div></div>
+  </div>
+  <div class="controls">
+    <div><label for="scope">Show on the map</label>
+      <div class="pick"><select id="scope">
+        <option value="selected">Selected groups’ traces</option>
+        <option value="all">All traces</option>
+        <option value="groups">Group centers</option>
+      </select></div>
+    </div>
+    <div class="range">
+      <label for="cutoff">Distance from plane <output for="cutoff" id="distance-limit" class="quiet"></output></label>
+      <input type="range" id="cutoff" min="0" max="100" value="100">
+    </div>
+  </div>
+  <fieldset class="date-range" id="trace-dates">
+    <legend>Trace dates <span class="quiet">(inclusive)</span></legend>
+    <div><label for="date-from">From</label><input type="date" id="date-from" aria-describedby="date-error"></div>
+    <div><label for="date-to">To</label><input type="date" id="date-to" aria-describedby="date-error"></div>
+    <button id="reset-dates" type="button" disabled>All dates</button>
+    <p class="date-error quiet" id="date-error" role="status" hidden>The start date must be on or before the end date.</p>
+  </fieldset>
+  <section class="plot" aria-label="Projection">
+    <svg id="map" viewBox="0 0 900 500" role="group" aria-label="Trace projections onto the selected three-group plane"></svg>
+    <p id="warning" hidden role="status">These anchors are too close to a straight line. Choose a different group for C.</p>
+  </section>
+  <p class="quiet explanation" id="plot-caption"></p>
+  <section class="detail" id="detail" aria-live="polite"></section>
+</main>
+<script id="atlas-data" type="application/json">__ATLAS_DATA__</script>
+<script>
+  "use strict";
+__ATLAS_PLANE__
+  const byId = id => document.getElementById(id);
+  const data = JSON.parse(byId("atlas-data").textContent);
+  const selects = ["anchor-a", "anchor-b", "anchor-c"].map(byId);
+  const colors = ["var(--a)", "var(--b)", "var(--c)"];
+  const letters = ["A", "B", "C"];
+  const plot = byId("map");
+  const detail = byId("detail");
+  const scope = byId("scope");
+  const slider = byId("cutoff");
+  const dateFrom = byId("date-from"), dateTo = byId("date-to");
+  const resetDates = byId("reset-dates"), dateError = byId("date-error");
+  let current = null;
+  let inspected = null;
+
+  function clearDetail() {
+    inspected = null;
+    detail.replaceChildren(html("p", "Choose a dot to see its trace excerpt or group details.", "quiet"));
+  }
+
+  function html(tag, text, className) {
+    const result = document.createElement(tag);
+    result.textContent = text;
+    if (className) result.className = className;
+    return result;
+  }
+  function svg(tag, attributes) {
+    const result = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attributes)) result.setAttribute(name, value);
+    return result;
+  }
+  const title = trace => trace.title.trim() || "Untitled trace";
+  for (const [n, select] of selects.entries()) {
+    for (const [i, group] of data.groups.entries()) {
+      select.add(new Option(group.label + " · " + group.size + " traces", String(i)));
+    }
+    select.selectedIndex = n;
+    select.addEventListener("change", update);
+  }
+  function inspect(point) {
+    inspected = point;
+    const distance = "Distance from plane: " + point.distance.toFixed(3) + " embedding units";
+    if (point.kind === "trace") {
+      const trace = point.item;
+      const group = trace.group === null ? "Ungrouped" : data.groups[trace.group].label;
+      detail.replaceChildren(html("h2", title(trace)),
+        html("p", [trace.date, trace.journal, group].filter(Boolean).join(" · "), "quiet"),
+        html("p", trace.excerpt), html("p", distance, "quiet"));
+    } else {
+      const group = point.item;
+      detail.replaceChildren(html("h2", group.label),
+        html("p", group.size + " traces · " + group.first + " to " + group.last, "quiet"),
+        html("p", distance, "quiet"));
+    }
+  }
+  function update() {
+    const selected = selects.map(select => Number(select.value));
+    for (const [n, select] of selects.entries()) {
+      for (const option of select.options) {
+        const i = Number(option.value);
+        option.disabled = selected.includes(i) && i !== selected[n];
+      }
+    }
+    const plane = makePlane(data.gram, selected);
+    byId("trace-dates").hidden = scope.value === "groups";
+    plot.hidden = !plane;
+    byId("warning").hidden = Boolean(plane);
+    slider.disabled = !plane;
+    clearDetail();
+    if (!plane) {
+      current = null;
+      byId("distance-limit").textContent = "";
+      byId("plot-caption").textContent = "";
+      return;
+    }
+    const mode = scope.value, points = [];
+    if (mode === "groups") {
+      for (const [i, item] of data.groups.entries()) {
+        if (!selected.includes(i)) points.push({kind: "group", item, color: "var(--other)",
+          ...plane.project(data.gram[i], data.gram[i][i])});
+      }
+    } else {
+      for (const item of data.traces) {
+        const anchor = selected.indexOf(item.group);
+        if (mode === "selected" && anchor < 0) continue;
+        points.push({kind: "trace", item, color: colors[anchor] || "var(--other)",
+          ...plane.project(item.dots, item.norm)});
+      }
+    }
+    current = {
+      mode, points,
+      maxDistance: Math.max(0, ...points.map(point => point.distance)),
+      anchors: plane.anchors.map((p, i) => ({
+        ...p, kind: "anchor", item: data.groups[selected[i]], color: colors[i], label: letters[i], distance: 0,
+      })),
+    };
+    slider.value = 100;
+    draw();
+  }
+  function draw() {
+    if (!current) return;
+    const {points, anchors, mode, maxDistance} = current;
+    const full = [...points, ...anchors];
+    const minX = Math.min(...full.map(p => p.x)), maxX = Math.max(...full.map(p => p.x));
+    const minY = Math.min(...full.map(p => p.y)), maxY = Math.max(...full.map(p => p.y));
+    // One shared scale preserves the geometry of the anchor triangle.
+    const scale = Math.min(770 / (maxX - minX), 400 / Math.max(maxY - minY, 1e-9));
+    const X = p => 450 + (p.x - (maxX + minX) / 2) * scale;
+    const Y = p => 250 - (p.y - (maxY + minY) / 2) * scale;
+    const limit = maxDistance * Number(slider.value) / 100;
+    const from = dateFrom.value, to = dateTo.value;
+    const filteringDates = mode !== "groups" && Boolean(from || to);
+    const invalidDates = filteringDates && Boolean(from && to && from > to);
+    dateError.hidden = !invalidDates;
+    for (const date of [dateFrom, dateTo]) date.setAttribute("aria-invalid", invalidDates);
+    resetDates.disabled = !filteringDates;
+    const dated = invalidDates ? [] : !filteringDates ? points :
+      points.filter(({item}) => (!from || item.date >= from) && (!to || item.date <= to));
+    const visible = dated.filter(p => p.distance <= limit + 1e-9);
+    if (inspected && inspected.kind !== "anchor" && !visible.includes(inspected)) clearDetail();
+    byId("distance-limit").textContent = slider.value === "100" ? "· All" : "· ≤ " + limit.toFixed(2);
+    const unit = mode === "groups" ? "other group centers" : "traces";
+    const summary = invalidDates ? "No traces shown until the date range is valid." :
+      visible.length + " of " + dated.length + " " + unit + " shown" + (filteringDates ? " in this period." : ".");
+    byId("plot-caption").textContent = summary +
+      " The three anchors stay in place. Fainter dots are farther from the plane.";
+
+    plot.replaceChildren(
+      svg("line", {x1:37, y1:Y(anchors[0]), x2:863, y2:Y(anchors[0]), class:"axis"}),
+      svg("line", {x1:X(anchors[0]), y1:23, x2:X(anchors[0]), y2:477, class:"axis"}),
+      svg("polygon", {points:anchors.map(p => X(p) + "," + Y(p)).join(" "), class:"triangle"}),
+    );
+    const dot = (p, radius, opacity) => {
+      const label = p.kind === "trace" ? title(p.item) : (p.label ? p.label + ": " : "") + p.item.label;
+      const circle = svg("circle", {
+        cx:X(p), cy:Y(p), r:radius, class:p.kind === "anchor" ? "anchor" : "dot",
+        style:"--tone:" + p.color, opacity, tabindex:0, role:"button", "aria-label":label,
+      });
+      const tooltip = svg("title", {});
+      tooltip.textContent = label;
+      circle.append(tooltip);
+      circle.addEventListener("click", () => inspect(p));
+      circle.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          inspect(p);
+        }
+      });
+      plot.append(circle);
+    };
+    for (const p of [...visible].sort((a, b) => b.distance - a.distance)) {
+      dot(p, mode === "groups" ? 6 : mode === "all" ? 3.1 : 4.5,
+        0.2 + 0.75 * (1 - p.distance / (maxDistance || 1)));
+    }
+    for (const p of anchors) {
+      dot(p, 8.5, 1);
+      const label = svg("text", {x:X(p) + 11, y:Y(p) - 10, class:"anchor-label", style:"--tone:" + p.color});
+      label.textContent = p.label;
+      plot.append(label);
+    }
+  }
+  scope.addEventListener("change", update);
+  slider.addEventListener("input", draw);
+  dateFrom.addEventListener("input", draw);
+  dateTo.addEventListener("input", draw);
+  resetDates.addEventListener("click", () => {
+    dateFrom.value = "";
+    dateTo.value = "";
+    draw();
+    dateFrom.focus();
+  });
+  update();
+</script>
+</body>
+</html>

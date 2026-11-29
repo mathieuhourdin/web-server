@@ -127,7 +127,8 @@ pub fn find_feed_items_paginated(
 }
 
 fn my_feed_candidates() -> String {
-    format!(r#"
+    format!(
+        r#"
 WITH feed_candidates AS (
     SELECT t.id AS entry_id, p.id AS post_id, t.user_id AS owner_user_id,
         t.id AS source_trace_id, NULL::uuid AS source_document_id, NULL::uuid AS source_album_id,
@@ -147,7 +148,9 @@ WITH feed_candidates AS (
         CASE WHEN a.visibility = 'PUBLISHED' THEN 'PUBLISHED' ELSE 'DRAFT' END AS status,
         a.created_at, a.updated_at, a.created_at AS feed_date
     FROM albums a WHERE $2::boolean IS NULL AND a.owner_user_id = $1 AND a.completion_status <> 'ARCHIVED'
-)"#, shared = super::sharing::TRACE_IS_SHARED_SQL)
+)"#,
+        shared = super::sharing::TRACE_IS_SHARED_SQL
+    )
 }
 
 pub fn find_my_feed_items_paginated(
@@ -188,7 +191,11 @@ pub fn find_my_feed_items_paginated(
         pool,
     )?;
     let mut items = hydrate_feed_candidates(rows, user_id, pool)?;
-    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(user_id,items.iter_mut(),pool)?;
+    crate::entities_v2::social::conversation::trace_sources::hydrate_owner(
+        user_id,
+        items.iter_mut(),
+        pool,
+    )?;
     for item in &mut items {
         if item.source_kind == FeedSourceKind::Trace {
             item.seen_by_preview = Some(
@@ -214,7 +221,10 @@ fn hydrate_feed_candidates(
         .filter_map(FeedCandidate::source_ref)
         .collect::<Vec<_>>();
     let projections = load_source_projection_map(&source_refs, &mut conn)?;
-    let distribution_meta=crate::entities_v2::post::distribution_event::metadata(&rows.iter().filter_map(|r|r.post_id).collect::<Vec<_>>(), &mut conn)?;
+    let distribution_meta = crate::entities_v2::post::distribution_event::metadata(
+        &rows.iter().filter_map(|r| r.post_id).collect::<Vec<_>>(),
+        &mut conn,
+    )?;
     drop(conn);
 
     let trace_ids = rows
@@ -316,10 +326,16 @@ fn hydrate_feed_candidates(
                 );
             }
             Some(FeedItem {
-                source_message_ids:None,
+                source_message_ids: None,
                 post_id: row.post_id,
-                last_distribution_event_id: row.post_id.and_then(|id|distribution_meta.get(&id)).and_then(|m|m.last_distribution_event_id),
-                last_distribution_at: row.post_id.and_then(|id|distribution_meta.get(&id)).and_then(|m|m.last_distribution_at),
+                last_distribution_event_id: row
+                    .post_id
+                    .and_then(|id| distribution_meta.get(&id))
+                    .and_then(|m| m.last_distribution_event_id),
+                last_distribution_at: row
+                    .post_id
+                    .and_then(|id| distribution_meta.get(&id))
+                    .and_then(|m| m.last_distribution_at),
                 source_kind: match projection.source_kind {
                     SourceProjectionKind::Trace => FeedSourceKind::Trace,
                     SourceProjectionKind::Document => FeedSourceKind::Document,
@@ -380,14 +396,16 @@ fn hydrate_feed_candidates(
         .collect::<Vec<_>>();
 
     crate::entities_v2::trace::continuation::hydrate_continuations(
-        viewer_user_id, items.iter_mut(), pool,
+        viewer_user_id,
+        items.iter_mut(),
+        pool,
     )?;
     crate::entities_v2::trace::translation::hydrate_translations(
-        viewer_user_id, items.iter_mut(), pool,
+        viewer_user_id,
+        items.iter_mut(),
+        pool,
     )?;
-    crate::entities_v2::trace::plume::hydrate(
-        viewer_user_id, items.iter_mut(), pool,
-    )?;
+    crate::entities_v2::trace::plume::hydrate(viewer_user_id, items.iter_mut(), pool)?;
     Ok(items)
 }
 

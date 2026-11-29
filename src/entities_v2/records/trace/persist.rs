@@ -480,7 +480,10 @@ impl Trace {
 
         let updated = conn.transaction::<Option<Vec<uuid::Uuid>>, PpdcError, _>(|conn| {
             // Same conversation-before-message/trace lock order as chat writes.
-            crate::entities_v2::social::conversation::trace_sources::lock_sources(self.source_message_ids.as_deref(),conn)?;
+            crate::entities_v2::social::conversation::trace_sources::lock_sources(
+                self.source_message_ids.as_deref(),
+                conn,
+            )?;
             // Check ownership again inside the write transaction. A revoked or
             // reassigned device is an unknown origin, not another user's device.
             let device_id = if let Some(id) = device_id {
@@ -498,16 +501,22 @@ impl Trace {
             let previous_is_blank = self.is_blank;
             self.is_blank = compute_is_blank_with_conn(conn, &self)?;
             if previous_is_blank && !self.is_blank {
-                self.start_writing_at = Some(self.finalized_at.unwrap_or_else(|| Utc::now().naive_utc()));
+                self.start_writing_at =
+                    Some(self.finalized_at.unwrap_or_else(|| Utc::now().naive_utc()));
             }
             let language_code = super::language::for_update(&self, conn)?;
             crate::entities_v2::platform_infra::writing_template::validate_trace_template(
-                Some(self.id), self.writing_template_id, self.trace_type.to_db(), conn,
+                Some(self.id),
+                self.writing_template_id,
+                self.trace_type.to_db(),
+                conn,
             )?;
             let previous_reshare_ids = if self.trace_type == TraceType::UserTrace
-                && self.status == TraceStatus::Finalized && !self.is_encrypted
+                && self.status == TraceStatus::Finalized
+                && !self.is_encrypted
             {
-                let (kind, status, encrypted) = TraceMention::lock_trace_for_reshare(self.id, conn)?;
+                let (kind, status, encrypted) =
+                    TraceMention::lock_trace_for_reshare(self.id, conn)?;
                 if kind != "USER_TRACE" || status != "FINALIZED" || encrypted {
                     Some(Vec::new())
                 } else if mentions.is_some() {
@@ -645,7 +654,12 @@ impl Trace {
             if rows_affected == 0 {
                 return Ok(None);
             }
-            crate::entities_v2::social::conversation::trace_sources::replace(self.id,self.user_id,self.source_message_ids.as_deref(),conn)?;
+            crate::entities_v2::social::conversation::trace_sources::replace(
+                self.id,
+                self.user_id,
+                self.source_message_ids.as_deref(),
+                conn,
+            )?;
 
             if let Some(mentioned_user_ids) = mentioned_user_ids {
                 TraceMention::replace_active_with_conn(self.id, mentioned_user_ids, conn)?;
@@ -664,7 +678,9 @@ impl Trace {
                 recalculate_journal_last_trace_at(conn, journal_id)?;
             }
             let recipients = match previous_reshare_ids {
-                Some(previous) => TraceMention::record_new_reshare_recipients(self.id, &previous, conn)?,
+                Some(previous) => {
+                    TraceMention::record_new_reshare_recipients(self.id, &previous, conn)?
+                }
                 None => Vec::new(),
             };
             Ok(Some(recipients))
@@ -695,14 +711,22 @@ impl Trace {
                 "current_version_integer": current_version_integer,
             })));
         };
-        crate::entities_v2::notification::spawn_trace_reshare_granted(self.id, reshare_recipients, pool.clone());
+        crate::entities_v2::notification::spawn_trace_reshare_granted(
+            self.id,
+            reshare_recipients,
+            pool.clone(),
+        );
 
         if self.status != TraceStatus::Draft {
             TraceSearchDocument::refresh_for_trace(self.id, pool)?;
         }
 
-        let mut trace=Trace::find_full_trace(self.id,pool)?;
-        crate::entities_v2::social::conversation::trace_sources::hydrate_owner(self.user_id,std::iter::once(&mut trace),pool)?;
+        let mut trace = Trace::find_full_trace(self.id, pool)?;
+        crate::entities_v2::social::conversation::trace_sources::hydrate_owner(
+            self.user_id,
+            std::iter::once(&mut trace),
+            pool,
+        )?;
         Ok(trace)
     }
 
@@ -718,7 +742,9 @@ impl Trace {
                     self.finalized_at = Some(Utc::now().naive_utc());
                 }
             }
-            TraceStatus::Archived => { self.timeout_at = None; }
+            TraceStatus::Archived => {
+                self.timeout_at = None;
+            }
         }
         self.update(pool)
     }
@@ -744,7 +770,10 @@ impl NewTrace {
 
         let inserted = conn.transaction::<IdRow, PpdcError, _>(|conn| {
             crate::entities_v2::platform_infra::writing_template::validate_trace_template(
-                None, self.writing_template_id, self.trace_type.to_db(), conn,
+                None,
+                self.writing_template_id,
+                self.trace_type.to_db(),
+                conn,
             )?;
             let inserted = diesel::sql_query(
                 "INSERT INTO traces (
@@ -817,14 +846,23 @@ impl NewTrace {
             .bind::<Nullable<SqlUuid>, _>(self.writing_template_id)
             .get_result::<IdRow>(conn)?;
 
-            crate::entities_v2::social::conversation::trace_sources::replace(inserted.id,self.user_id,Some(&self.source_message_ids),conn)?;
+            crate::entities_v2::social::conversation::trace_sources::replace(
+                inserted.id,
+                self.user_id,
+                Some(&self.source_message_ids),
+                conn,
+            )?;
             recalculate_journal_last_trace_at(conn, self.journal_id)?;
 
             Ok(inserted)
         })?;
 
-        let mut trace=Trace::find_full_trace(inserted.id,pool)?;
-        crate::entities_v2::social::conversation::trace_sources::hydrate_owner(self.user_id,std::iter::once(&mut trace),pool)?;
+        let mut trace = Trace::find_full_trace(inserted.id, pool)?;
+        crate::entities_v2::social::conversation::trace_sources::hydrate_owner(
+            self.user_id,
+            std::iter::once(&mut trace),
+            pool,
+        )?;
         Ok(trace)
     }
 
@@ -834,11 +872,20 @@ impl NewTrace {
 
     /// File imports preserve their parsed date but do not create unsolicited
     /// historical mentor recaps. Normal API writes cannot set these flags.
-    pub fn create_imported(self, date: chrono::NaiveDateTime, pool: &DbPool) -> Result<Trace, PpdcError> {
+    pub fn create_imported(
+        self,
+        date: chrono::NaiveDateTime,
+        pool: &DbPool,
+    ) -> Result<Trace, PpdcError> {
         self.create_finalized_with_date(Some(date), true, pool)
     }
 
-    fn create_finalized_with_date(mut self, date: Option<chrono::NaiveDateTime>, historical: bool, pool: &DbPool) -> Result<Trace, PpdcError> {
+    fn create_finalized_with_date(
+        mut self,
+        date: Option<chrono::NaiveDateTime>,
+        historical: bool,
+        pool: &DbPool,
+    ) -> Result<Trace, PpdcError> {
         if self.is_encrypted && self.encryption_metadata.is_none() {
             return Err(PpdcError::new(
                 400,
@@ -862,7 +909,10 @@ impl NewTrace {
 
         let inserted = conn.transaction::<IdRow, PpdcError, _>(|conn| {
             crate::entities_v2::platform_infra::writing_template::validate_trace_template(
-                None, self.writing_template_id, self.trace_type.to_db(), conn,
+                None,
+                self.writing_template_id,
+                self.trace_type.to_db(),
+                conn,
             )?;
             let inserted = diesel::sql_query(
                 "INSERT INTO traces (
@@ -941,14 +991,23 @@ impl NewTrace {
             .bind::<Nullable<SqlUuid>, _>(self.writing_template_id)
             .get_result::<IdRow>(conn)?;
 
-            crate::entities_v2::social::conversation::trace_sources::replace(inserted.id,self.user_id,Some(&self.source_message_ids),conn)?;
+            crate::entities_v2::social::conversation::trace_sources::replace(
+                inserted.id,
+                self.user_id,
+                Some(&self.source_message_ids),
+                conn,
+            )?;
             recalculate_journal_last_trace_at(conn, self.journal_id)?;
 
             Ok(inserted)
         })?;
 
         let mut trace = Trace::find_full_trace(inserted.id, pool)?;
-        crate::entities_v2::social::conversation::trace_sources::hydrate_owner(self.user_id,std::iter::once(&mut trace),pool)?;
+        crate::entities_v2::social::conversation::trace_sources::hydrate_owner(
+            self.user_id,
+            std::iter::once(&mut trace),
+            pool,
+        )?;
         TraceSearchDocument::refresh_for_trace(trace.id, pool)?;
         Ok(trace)
     }

@@ -1,0 +1,18 @@
+# Optional third Compose file. Persistent BGE-M3 embedding worker: polls the
+# queue every 20 s, keeps one model process warm for 15 idle minutes, then
+# unloads it while the cheap Rust poller stays up. Exactly one may run per VM
+# (a Postgres advisory lock refuses a second one); grouping stays a nightly
+# one-shot `--group-only` run of the `writing-atlas` service.
+services:
+  writing-atlas-embeddings:
+    extends:
+      file: compose.yml
+      service: writing-atlas
+    profiles: !override ["atlas-embeddings"]
+    command: ["--embedding-worker"]
+    restart: unless-stopped
+    stop_grace_period: 10s
+    environment:
+      WRITING_ATLAS_POLL_SECONDS: "${WRITING_ATLAS_POLL_SECONDS:-20}"
+      WRITING_ATLAS_IDLE_UNLOAD_SECONDS: "${WRITING_ATLAS_IDLE_UNLOAD_SECONDS:-900}"
+      WRITING_ATLAS_EMBED_TIMEOUT_SECONDS: "${WRITING_ATLAS_EMBED_TIMEOUT_SECONDS:-300}"

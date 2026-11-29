@@ -499,7 +499,11 @@ impl Journal {
 
         let total = journals::table
             .inner_join(traces::table.on(traces::journal_id.eq(journals::id.nullable())))
-            .inner_join(posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id.eq(traces::id.nullable()))))
+            .inner_join(
+                posts::table.on(posts::publication_channel_id
+                    .is_null()
+                    .and(posts::source_trace_id.eq(traces::id.nullable()))),
+            )
             .filter(posts::id.eq_any(&visible_post_ids))
             .filter(posts::status.eq(PostStatus::Published.to_db()))
             .filter(journals::is_encrypted.eq(false))
@@ -509,7 +513,11 @@ impl Journal {
 
         let rows = journals::table
             .inner_join(traces::table.on(traces::journal_id.eq(journals::id.nullable())))
-            .inner_join(posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id.eq(traces::id.nullable()))))
+            .inner_join(
+                posts::table.on(posts::publication_channel_id
+                    .is_null()
+                    .and(posts::source_trace_id.eq(traces::id.nullable()))),
+            )
             .filter(posts::id.eq_any(visible_post_ids))
             .filter(posts::status.eq(PostStatus::Published.to_db()))
             .filter(journals::is_encrypted.eq(false))
@@ -560,7 +568,11 @@ impl Journal {
         let mut conn = pool.get()?;
         let total = journals::table
             .inner_join(traces::table.on(traces::journal_id.eq(journals::id.nullable())))
-            .inner_join(posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id.eq(traces::id.nullable()))))
+            .inner_join(
+                posts::table.on(posts::publication_channel_id
+                    .is_null()
+                    .and(posts::source_trace_id.eq(traces::id.nullable()))),
+            )
             .filter(journals::user_id.eq(journal_owner_user_id))
             .filter(posts::id.eq_any(&visible_post_ids))
             .filter(posts::status.eq(PostStatus::Published.to_db()))
@@ -571,7 +583,11 @@ impl Journal {
 
         let rows = journals::table
             .inner_join(traces::table.on(traces::journal_id.eq(journals::id.nullable())))
-            .inner_join(posts::table.on(posts::publication_channel_id.is_null().and(posts::source_trace_id.eq(traces::id.nullable()))))
+            .inner_join(
+                posts::table.on(posts::publication_channel_id
+                    .is_null()
+                    .and(posts::source_trace_id.eq(traces::id.nullable()))),
+            )
             .filter(journals::user_id.eq(journal_owner_user_id))
             .filter(posts::id.eq_any(visible_post_ids))
             .filter(posts::status.eq(PostStatus::Published.to_db()))
