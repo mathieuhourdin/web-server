@@ -112,7 +112,7 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
     let mut skipped = HashSet::new();
     assert_eq!(
         dimensions::recompute_axes(&mut conn, &mut skipped).unwrap(),
-        11
+        17
     );
     assert!(dimensions::stale_dimensions(&mut conn).unwrap().is_empty());
     // Accomplishment is perpendicular to the emotional-load direction, and
@@ -184,7 +184,10 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
             "contentment",
             "insight",
             "doubt",
-            "accomplishment"
+            "accomplishment",
+            "future",
+            "past",
+            "narrative"
         ]
     );
     assert!(response.draft_embedding.is_none());

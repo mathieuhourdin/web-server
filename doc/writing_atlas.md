@@ -243,8 +243,14 @@ the stored vector.
 Active dimensions at launch, chosen by a blind check against independent
 ratings of 50 entries (partial correlation with ratings, controlling for
 length, 0.35–0.54): `emotional_load`, `contentment`, `insight`, `doubt`,
-`accomplishment` (with the emotional load removed). Drafts kept for later:
-`introspection`, `self_view`, `bodily`, `abstraction`, `planning`, `calm`.
+`accomplishment` (with the emotional load removed). A second round, rated
+blind the same way, added `future` (0.51), `narrative` (bipolar: recounting
+events = 1, reflecting on them = 0; 0.46) and `past` (0.42). Drafts kept for
+later: `introspection`, `self_view`, `bodily`, `abstraction`, `planning`,
+`calm`, `tension` (mostly the emotional load), `relational` (0.28) and
+`curiosity` (only works on passages, 0.40, not whole entries). Rejected:
+rumination and fatigue (both reduce to the emotional load) and gratitude (no
+signal).
 Dimensions are data (`atlas_dimensions`, `atlas_dimension_pairs`); see
 `ops/writing-atlas/README.md` to add or edit one.
 
