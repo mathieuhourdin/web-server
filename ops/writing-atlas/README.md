@@ -47,7 +47,7 @@ Compose file. The `smoke-pilot.sh embed` and `smoke-pilot.sh describe` commands
 use synthetic input, no network and no database, and report peak memory.
 
 `deploy-api-pilot.sh <versioned-tag>` replaces only the API container and
-keeps the preceding image as a local rollback. After the user opens Atlas with AI enabled,
+keeps the preceding image as a local rollback. Once the account is eligible for AI,
 `run-pilot.sh group` runs a bounded grouping pass and `run-pilot.sh enrich`
 processes pending descriptions. Each helper uses the existing Compose network;
 the DB connection string is inherited from the API without writing a second

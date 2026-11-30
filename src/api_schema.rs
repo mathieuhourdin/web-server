@@ -183,7 +183,7 @@ fn summary(operation: &Operation, path: &str) -> String {
 
 fn purpose(method: &str, path: &str, fallback: &str) -> String {
     let precise=match (method,path) {
-        ("GET","/me/writing_atlas")=>"Read the caller's private writing atlas. Follows the existing AI settings and initializes state on first access for eligible accounts. Returns {enabled,generated_at,atlas}; atlas is null until ready. No model is called on GET.",
+        ("GET","/me/writing_atlas")=>"Read the caller's private writing atlas, initialized automatically for eligible AI-enabled accounts. Returns {enabled,generated_at,atlas}; atlas is null until ready. No model is called on GET.",
         ("GET","/me/writing_atlas/projection")=>"Read snapshot-bound private Atlas coordinates using three group anchors or a cached UMAP. Requires snapshot=<generated_at>. Returns 409 for a changed snapshot or unavailable layout. Never returns raw embeddings or trace content.",
         ("GET","/me/writing_atlas/activity")=>"Compare finalized trace counts across Atlas groups and domains. Requires snapshot=<generated_at>. Accepts comma-separated series IDs and day/week/month buckets. Returns zero-filled series and a deduplicated Atlas total.",
         ("GET","/traces/:id/related")=>"Author only. Find up to 10 related Atlas traces using exact cosine search; defaults to 5. Returns {items:[{trace_id,title,finalized_at,similarity}]}; for a draft also draft_embedding:{status:ready|pending|ineligible,embedded_at?,stale}, using its latest private projection as the query. AI settings apply; no embeddings or trace content returned.",

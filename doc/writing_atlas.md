@@ -2,8 +2,9 @@
 
 `GET /me/writing_atlas` reads the caller's saved atlas. It is available to
 human platform users when both their AI preference and the admin AI setting
-allow it. There is no separate Atlas enrollment. First access initializes
-state for the background worker without running a model in the request:
+allow it. There is no separate Atlas enrollment. Eligible accounts get Atlas
+state on signup or when AI becomes available. Reads don't run a model, and
+an initialized Atlas can be pending while the background worker runs:
 
 ```json
 {"enabled":true,"generated_at":null,"atlas":null}
