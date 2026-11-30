@@ -210,6 +210,7 @@ Finalized sources never include `draft_embedding`.
 ```http
 GET /traces/<trace-id>/dimensions[?display=preview|detail]
 GET /me/writing_atlas/dimensions[?display=preview|detail]
+GET /me/writing_atlas/dimensions/<dimension-id>
 GET /me/writing_atlas/dimensions/<dimension-id>/traces[?order=high|low&limit=5]
 ```
 
@@ -253,7 +254,11 @@ the stored vector.
   Related traces. Missing or not the author: 404. AI disabled: 403.
 
 `GET /me/writing_atlas/dimensions` lists the served dimensions (same fields
-plus `description`) in display order. `…/dimensions/<id>/traces` ranks the
+plus `description`) in display order. `…/dimensions/<id>` returns one dimension with
+`examples: [{purpose, clear_text, neutral_text}]`, the sentence pairs that
+define it, to show users what it measures: for a unipolar dimension the clear
+sentence shows the quality and the neutral one is the same situation without
+it; for a bipolar one they are pole A (1) and pole B (0). `…/dimensions/<id>/traces` ranks the
 caller's finalized traces on one dimension, highest first (or `order=low`), as
 `{dimension, order, traces_scored, items:[{trace_id, title, finalized_at, raw,
 reference_scaled}]}`: the quickest way to see what a dimension means. 404 for

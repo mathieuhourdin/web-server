@@ -288,6 +288,21 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
     embed_all_pairs(&mut conn);
     dimensions::recompute_axes(&mut conn, &mut skipped).unwrap();
 
+    // The example sentences explain a dimension.
+    let insight = dimension_detail(&mut conn, owner, "insight").unwrap();
+    assert_eq!(insight.examples.len(), 6);
+    assert_eq!(insight.examples[0].purpose, "build");
+    assert!(insight.examples[0]
+        .clear_text
+        .starts_with("Je comprends maintenant"));
+    assert_eq!(insight.meta.tier, "validated");
+    assert_eq!(
+        dimension_detail(&mut conn, owner, "nope")
+            .unwrap_err()
+            .status_code,
+        404
+    );
+
     // Status is data: a draft is not served, an exploratory one is.
     conn.batch_execute("UPDATE atlas_dimensions SET status = 'draft' WHERE id = 'planning'")
         .unwrap();

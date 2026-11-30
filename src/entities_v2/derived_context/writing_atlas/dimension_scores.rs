@@ -3,6 +3,8 @@
 //! - `GET /traces/:id/dimensions`: how a trace or draft reads on each served
 //!   dimension, with its percentile among the author's finalized traces.
 //! - `GET /me/writing_atlas/dimensions`: the served dimensions and their tags.
+//! - `GET /me/writing_atlas/dimensions/:id`: one dimension with its example
+//!   sentence pairs, to explain what it measures.
 //! - `GET /me/writing_atlas/dimensions/:id/traces`: the author's traces that
 //!   score highest (or lowest) on one dimension.
 //!
@@ -224,6 +226,28 @@ struct DimensionsResponse {
     draft_embedding: Option<DraftEmbedding>,
 }
 
+/// One minimal pair. Unipolar: `clear_text` shows the quality, `neutral_text`
+/// is the same situation without it. Bipolar: `clear_text` is pole A (score
+/// 1), `neutral_text` pole B (score 0). `build` pairs define the axis,
+/// `validation` pairs test it and set the 0–1 scale.
+#[derive(Debug, Serialize, QueryableByName)]
+struct ExamplePair {
+    #[diesel(sql_type = Text)]
+    purpose: String,
+    #[diesel(sql_type = Text)]
+    clear_text: String,
+    #[diesel(sql_type = Text)]
+    neutral_text: String,
+}
+
+#[derive(Debug, Serialize)]
+struct DimensionDetail {
+    #[serde(flatten)]
+    meta: DimensionMeta,
+    description: String,
+    examples: Vec<ExamplePair>,
+}
+
 #[derive(Debug, Serialize)]
 struct ListedDimension {
     #[serde(flatten)]
@@ -336,6 +360,42 @@ pub async fn list(
     Ok(private(
         json!({ "method": METHOD, "dimensions": dimensions }),
     ))
+}
+
+pub async fn detail(
+    Extension(pool): Extension<DbPool>,
+    Extension(session): Extension<Session>,
+    Path(dimension_id): Path<String>,
+) -> Result<impl IntoResponse, PpdcError> {
+    let user_id = session.user_id.ok_or_else(PpdcError::unauthorized)?;
+    let response = blocking(pool, "Writing dimension lookup", move |conn| {
+        dimension_detail(conn, user_id, &dimension_id)
+    })
+    .await?;
+    Ok(private(response))
+}
+
+fn dimension_detail(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    dimension_id: &str,
+) -> Result<DimensionDetail, PpdcError> {
+    require_ai(conn, user_id)?;
+    let axis = served_axes(conn, None, Some(dimension_id))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| PpdcError::new(404, ErrorType::ApiError, "Dimension not found".into()))?;
+    let examples = diesel::sql_query(
+        "SELECT purpose, clear_text, neutral_text FROM atlas_dimension_pairs
+         WHERE dimension_id = $1 ORDER BY purpose, position",
+    )
+    .bind::<Text, _>(dimension_id)
+    .load::<ExamplePair>(conn)?;
+    Ok(DimensionDetail {
+        meta: axis.meta(),
+        description: axis.description,
+        examples,
+    })
 }
 
 pub async fn top(
