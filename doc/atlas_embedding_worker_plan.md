@@ -94,3 +94,44 @@ Use a small backoff with a bounded number of retries; never hot-loop on a failin
    - Thread generation queues only the accepted revision; an unchanged generated input does not trigger another inference. A warm worker handles thread, draft, and finalized work without launching another BGE process. Group-only computes only grouping/UMAP.
 
 Use an injected or explicit clock for cooldown/lease tests rather than sleeping. Document the commands, flags, and what you measured. Leave any unrelated worktree changes untouched.
+
+## 5. How Hupo normally deploys Atlas changes
+
+This is a runbook, not authorization to release. The usual API-only path is `deploy.sh` / `cloudbuild.yaml`, which builds `latest`. Atlas changes that affect the API and worker together use the versioned path below. Don't run the generic script from a dirty worktree: it submits the working directory and recreates a broader Compose scope than the Atlas release needs.
+
+### Local commit and build
+
+1. Review the staged diff, run focused checks, and commit only the requested changes. Inspect the commits between `origin/main` and the intended release; staging a clean commit does not make unrelated ancestors safe to ship. Push `main` only if requested (for example, CPD), and never force-push. Don't stage local exports, generated reports, `.env` files, or unrelated ops changes.
+2. Archive the **exact commit**, not the working directory. Build both images from that archive when the API and worker must agree on the snapshot or schema. A worker-only change can use a worker-only Cloud Build configuration; don't restart the API unnecessarily.
+
+```sh
+atlas_commit="$(git rev-parse --verify HEAD)" # After verifying this is the intended release.
+atlas_tag="atlas-$(git rev-parse --short=12 "$atlas_commit")"
+atlas_release_dir="$(mktemp -d /tmp/hupo-atlas-release.XXXXXX)"
+git archive --format=tar.gz --output="$atlas_release_dir/source.tar.gz" "$atlas_commit" \
+  Cargo.toml Cargo.lock Dockerfile.prod src migrations doc public/assets ops/writing-atlas workers/writing_atlas
+gcloud builds submit "$atlas_release_dir/source.tar.gz" \
+  --project=ppdc-infra --config=ops/writing-atlas/cloudbuild.yml \
+  --substitutions="_RELEASE_TAG=$atlas_tag" --async --format='value(id)'
+```
+
+Wait for Cloud Build `SUCCESS` and verify both registry tags exist. The standard names are `eu.gcr.io/ppdc-infra/ppdc-backend-api:$atlas_tag` and `eu.gcr.io/ppdc-infra/ppdc-writing-atlas:$atlas_tag`. A successful API compile does not mean the worker image has finished publishing.
+
+### VM switch and verification
+
+- The production VM is `matieregrise-server`, project `ppdc-infra`, zone `europe-west9-a`. Use `gcloud compute ssh` with a bounded connect timeout and SSH keepalives. The app Compose file is `/home/mathieu/docker-compose.yml`, project `mathieu`; the Atlas helper bundle and model bind mounts live under `/home/mathieu/writing-atlas-pilot/`. Scheduled jobs run as Linux user `mathieu`; the SSH login may be a different user. Inspect only relevant cron lines or counts, not secrets in the crontab or Compose environment.
+- Before touching production, check `/healthz`, disk headroom, the API/worker image IDs, and the running DB container ID. Pull both exact tags before switching either. Run a synthetic offline worker smoke test in the published image and retain the current worker image under an explicit rollback tag. If space is insufficient, stop and ask rather than broadly pruning images, containers, or volumes.
+- Use the VM's `deploy-api-pilot.sh "$atlas_tag"` for the versioned API switch. It saves the old API image under a rollback tag, recreates only `web-server`, checks readiness on `http://localhost:3000/healthz`, and validates/reloads nginx. On API readiness failure it restores the previous image. The [API startup](../src/main.rs) applies embedded migrations before serving; Atlas workers don't run migrations. Keep the migration compatible with rolling the API image back, and never automatically run down migrations or replace the database container.
+- Point `hupo-writing-atlas:local` at the verified versioned worker image. Install only the release-matched Atlas helper/Compose files needed by the change, with backups of anything replaced. Don't copy a whole working directory or a local production environment onto the VM. The current wrapper inherits runtime configuration from the running API and keeps it out of stdout and command-line arguments.
+- Verify `https://api.hupo.fr/healthz` and the new route or contract when applicable. A protected route returning `401` without a session confirms the auth boundary, not a successful authenticated request. Use an authorized test account if a real response must be tested; do not read a user's auth tokens. Confirm the DB container ID is unchanged and report the deployed commit/tag and any refresh still pending.
+
+### The persistent-worker switch is an extra step for this feature
+
+Check the flags and filenames in the release before operating the VM. The intended ops bundle uses `run-pilot.sh group-only`, `embeddings-up`, `embeddings-down`, and `embeddings-logs` with [`embedding-worker.compose.yml`](../ops/writing-atlas/embedding-worker.compose.yml). For a first rollout, after the API is healthy and the migration is applied:
+
+1. Verify no old legacy Atlas `group` job is running. Preserve the current `mathieu` crontab and change **only** the scheduled Atlas grouping command from `group` to `group-only`. Keep its schedule, normal budget, and logging, and leave the hosted naming and unrelated cron entries alone.
+2. Start the single persistent embedding service with `bash run-pilot.sh embeddings-up`. A persistent worker uses Compose `up -d`, not the one-shot `docker compose run --rm` used by grouping. Check `embeddings-logs` for healthy polls, bounded memory, and successful batches. Use metadata counts or synthetic examples, never production journal contents, to verify writes.
+3. Check that a new eligible finalized trace for an **initialized Atlas** gets a vector and that a later group-only run publishes the dirty snapshot. Check draft and thread jobs separately: their trigger and queue are independent of the finalized backfill scan. The next nightly pass can refresh the map without starting another model process.
+4. To roll back, first stop the persistent service (`embeddings-down`), then restore the previous worker tag and legacy `group` cron line if needed. Use the retained API rollback image if the API must be reverted. Leave the additive database migration in place unless a separately reviewed database change is necessary.
+
+If SSH drops during the switch, first re-read the actual running image IDs and health before retrying. A disconnected local SSH process does not prove the remote deploy failed. Continue from the verified state; don't blindly recreate services or change unrelated configuration.
