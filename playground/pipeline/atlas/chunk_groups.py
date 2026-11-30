@@ -107,13 +107,72 @@ def masked_groups(vectors, owner):
             for _, members, _, _ in members_and_rankings(labels, similarity)]
 
 
+def knn_groups(vectors, owner, k=12, resolution=.075):
+    """Leiden on a mutual k-nearest-neighbour graph where a passage's neighbours
+    must come from other entries."""
+    import random
+
+    import igraph as ig
+    similarity = cosine_similarity(vectors)
+    similarity[owner[:, None] == owner[None, :]] = -np.inf
+    neighbors = np.argsort(-similarity, axis=1, kind="stable")[:, :k]
+    adjacent = np.zeros(similarity.shape, dtype=bool)
+    adjacent[np.arange(len(vectors))[:, None], neighbors] = True
+    source, target = np.nonzero(np.triu(adjacent & adjacent.T, k=1))
+    graph = ig.Graph(n=len(vectors), edges=list(zip(source.tolist(), target.tolist())))
+    ig.set_random_number_generator(random.Random(42))
+    partition = graph.community_leiden(objective_function="CPM", resolution=resolution,
+                                       weights=similarity[source, target].clip(min=0).tolist(),
+                                       n_iterations=-1)
+    return [np.array(c) for c in partition if len(c) >= 5]
+
+
+def full_knn(trace_vectors, chunk, args):
+    return full(trace_vectors, chunk, args, grouping="knn")
+
+
+def segment(chunk, threshold):
+    """Merge each entry's passages that read alike (average linkage at `threshold`
+    cosine) into segments: one point per subject of the entry."""
+    from scipy.cluster.hierarchy import fcluster, linkage
+    vectors, owner, lengths = chunk["vectors"], chunk["owner"], chunk["lengths"]
+    seg_vectors, seg_owner, seg_lengths = [], [], []
+    for t in np.unique(owner):
+        idx = np.flatnonzero(owner == t)
+        if len(idx) == 1:
+            labels = np.array([1])
+        else:
+            distances = 1 - vectors[idx] @ vectors[idx].T
+            condensed = distances[np.triu_indices(len(idx), 1)].clip(min=0)
+            labels = fcluster(linkage(condensed, "average"), 1 - threshold, criterion="distance")
+        for label in np.unique(labels):
+            part = idx[labels == label]
+            v = np.average(vectors[part], axis=0, weights=lengths[part])
+            seg_vectors.append(v / np.linalg.norm(v))
+            seg_owner.append(t)
+            seg_lengths.append(lengths[part].sum())
+    return {"vectors": np.stack(seg_vectors), "owner": np.array(seg_owner),
+            "lengths": np.array(seg_lengths)}
+
+
+def segments(threshold):
+    def method(trace_vectors, chunk, args):
+        merged = segment(chunk, threshold)
+        method.points = len(merged["owner"])
+        return full(trace_vectors, merged, args)
+    return method
+
+
 def full_masked(trace_vectors, chunk, args):
     return full(trace_vectors, chunk, args, masked=True)
 
 
-def full(trace_vectors, chunk, args, masked=False):
+def full(trace_vectors, chunk, args, masked=False, grouping=None):
     vectors, owner, lengths = chunk["vectors"], chunk["owner"], chunk["lengths"]
-    groups = masked_groups(vectors, owner) if masked else production_groups(vectors)
+    if grouping == "knn":
+        groups = knn_groups(vectors, owner)
+    else:
+        groups = masked_groups(vectors, owner) if masked else production_groups(vectors)
     n = len(trace_vectors)
     totals = np.bincount(owner, weights=lengths, minlength=n)
     kept, dissolved = [], 0
@@ -285,12 +344,16 @@ def main():
               f"{mixed['spread_pct_of_all']}% of all)")
         print(f"  by passages per entry [entries, % spread]: {mixed['spread_by_passage_count']}")
         rows = {}
+        seg50, seg55, seg60 = segments(.50), segments(.55), segments(.60)
         for name, method in (("baseline", baseline), ("light", light), ("full", full),
-                             ("full-masked", full_masked)):
+                             ("full-masked", full_masked), ("full-knn", full_knn),
+                             ("seg-0.50", seg50), ("seg-0.55", seg55), ("seg-0.60", seg60)):
             share, groups = method(vectors, chunk, args)
             row = describe(share, chunk, len(traces))
-            if name.startswith("full"):
+            if name.startswith(("full", "seg")):
                 row["dissolved"] = full.dissolved
+            if name.startswith("seg"):
+                row["points"] = method.points
             row["stability"] = stability(method, vectors, chunk, args, share, rng, args.reps)
             rows[name] = row
             samples[f"{size}/{name}"] = {
@@ -311,11 +374,11 @@ def main():
                 "start": [traces[o].body.find(c[:60]) for o, c in zip(chunk["owner"], chunk["texts"])],
             }
         print(f"  {'method':12}{'groups':>7}{'grouped%':>10}{'multi%':>8}{'max k':>7}{'size med':>9}"
-              f"{'max':>5}{'dom.med':>8}{'dom>40%':>8}{'stab.':>7}{'dissolved':>10}")
+              f"{'max':>5}{'dom.med':>8}{'dom>40%':>8}{'stab.':>7}{'dissolved':>10}{'points':>8}")
         for name, r in rows.items():
             print(f"  {name:12}{r['groups']:7}{r['grouped_pct']:10}{r['multi_pct']:8}{r['max_groups_per_trace']:7}"
                   f"{r['size_median']:9.0f}{r['size_max']:5}{r['dominance_median'] or 0:8}"
-                  f"{r['dominance_over_40pct']:8}{r['stability']:7}{r.get('dissolved', ''):>10}")
+                  f"{r['dominance_over_40pct']:8}{r['stability']:7}{r.get('dissolved', ''):>10}{r.get('points', ''):>8}")
         results[size] = {"mixedness": mixed, "methods": rows}
     out = OUTPUT / "writing-modes"
     (out / "chunk-groups-results.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
