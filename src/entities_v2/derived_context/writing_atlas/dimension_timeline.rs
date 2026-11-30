@@ -224,7 +224,7 @@ fn require_vectors(conn: &mut PgConnection) -> Result<(), PpdcError> {
     }
 }
 
-fn timezone(conn: &mut PgConnection, user_id: Uuid, asked: Option<&str>) -> Result<Tz, PpdcError> {
+pub(super) fn timezone(conn: &mut PgConnection, user_id: Uuid, asked: Option<&str>) -> Result<Tz, PpdcError> {
     if let Some(value) = asked {
         return value
             .parse::<Tz>()

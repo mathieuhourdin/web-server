@@ -394,7 +394,8 @@ mod tests {
             v
         };
         diesel::sql_query(
-            "INSERT INTO writing_atlases(user_id,enrollment_id,snapshot) VALUES($1,gen_random_uuid(),$2)",
+            "INSERT INTO writing_atlases(user_id,enrollment_id,snapshot) VALUES($1,gen_random_uuid(),$2)
+             ON CONFLICT (user_id) DO UPDATE SET snapshot = EXCLUDED.snapshot",
         )
         .bind::<SqlUuid, _>(owner)
         .bind::<Jsonb, _>(json!({

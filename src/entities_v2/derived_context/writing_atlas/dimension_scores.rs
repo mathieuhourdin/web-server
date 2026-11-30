@@ -19,7 +19,7 @@ use axum::{
     response::IntoResponse,
     Json,
 };
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use diesel::{
     prelude::*,
     sql_types::{
@@ -48,7 +48,7 @@ const METHOD: &str = "contrastive-direction/v1";
 /// Percentiles need enough of the author's other traces to mean something.
 const MIN_PEERS: i64 = 10;
 const DEFAULT_TOP: i64 = 5;
-const MAX_TOP: i64 = 20;
+const MAX_TOP: i64 = 50;
 
 /// Served axes: current sentences, oriented the right way.
 const SERVED_AXES_SQL: &str = "
@@ -79,17 +79,29 @@ const PERCENTILES_SQL: &str = "
     CROSS JOIN peers p
     GROUP BY s.id";
 
+/// Ranks the author's traces on one axis, optionally within [$6, $7) (UTC).
+/// `below` counts all the author's traces scoring strictly lower, in or out of
+/// the range, so the percentile matches `GET /traces/:id/dimensions`.
 const TOP_SQL: &str = "
-    SELECT e.trace_id, w.title, w.finalized_at,
-           -(l2_normalize(e.embedding::vector) <#> a.axis::vector) AS raw,
-           count(*) OVER () AS scored
-    FROM trace_embeddings e
-    JOIN writing_atlas_eligible_traces w ON w.id = e.trace_id AND w.user_id = e.user_id
-    JOIN atlas_dimension_axes a ON a.dimension_id = $3 AND a.model_revision = $2
-    WHERE e.user_id = $1 AND e.model_revision = $2
-    ORDER BY CASE WHEN $5 THEN -(l2_normalize(e.embedding::vector) <#> a.axis::vector)
-                  ELSE (l2_normalize(e.embedding::vector) <#> a.axis::vector) END DESC,
-             e.trace_id
+    WITH axis AS MATERIALIZED (
+        SELECT a.axis::vector AS v FROM atlas_dimension_axes a
+        WHERE a.dimension_id = $3 AND a.model_revision = $2
+    ), scored AS (
+        SELECT e.trace_id, w.title, w.finalized_at,
+               -(l2_normalize(e.embedding::vector) <#> axis.v) AS raw
+        FROM trace_embeddings e
+        JOIN writing_atlas_eligible_traces w ON w.id = e.trace_id AND w.user_id = e.user_id
+        CROSS JOIN axis
+        WHERE e.user_id = $1 AND e.model_revision = $2
+    ), ranked AS (
+        SELECT *, count(*) OVER () AS total, rank() OVER (ORDER BY raw) - 1 AS below
+        FROM scored
+    )
+    SELECT trace_id, title, finalized_at, raw, total, below, count(*) OVER () AS in_range
+    FROM ranked
+    WHERE ($6::timestamp IS NULL OR finalized_at >= $6)
+      AND ($7::timestamp IS NULL OR finalized_at < $7)
+    ORDER BY CASE WHEN $5 THEN raw ELSE -raw END DESC, trace_id
     LIMIT $4";
 
 #[derive(QueryableByName)]
@@ -178,7 +190,17 @@ struct TopRow {
     #[diesel(sql_type = Double)]
     raw: f64,
     #[diesel(sql_type = BigInt)]
-    scored: i64,
+    total: i64,
+    #[diesel(sql_type = BigInt)]
+    below: i64,
+    #[diesel(sql_type = BigInt)]
+    in_range: i64,
+}
+
+#[derive(QueryableByName)]
+struct Count {
+    #[diesel(sql_type = BigInt)]
+    value: i64,
 }
 
 #[derive(QueryableByName)]
@@ -262,6 +284,8 @@ struct TopTrace {
     finalized_at: DateTime<Utc>,
     raw: f64,
     reference_scaled: f64,
+    /// Among all the author's other traces, as in `GET /traces/:id/dimensions`.
+    percentile: Option<u8>,
 }
 
 #[derive(Debug, Serialize)]
@@ -271,6 +295,14 @@ struct TopResponse {
     order: &'static str,
     /// How many of the author's traces were ranked.
     traces_scored: i64,
+    /// How many of them fall in `from`..=`to` (all of them without a range).
+    traces_in_range: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<NaiveDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to: Option<NaiveDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timezone: Option<&'static str>,
     items: Vec<TopTrace>,
 }
 
@@ -283,6 +315,41 @@ pub struct DisplayQuery {
 pub struct TopQuery {
     order: Option<String>,
     limit: Option<i64>,
+    /// Local calendar days (inclusive), in `timezone` or the user's.
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    timezone: Option<String>,
+}
+
+/// A local, inclusive day range as a half-open UTC range.
+struct Period {
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    timezone: chrono_tz::Tz,
+}
+
+impl Period {
+    fn utc_bounds(&self) -> Result<(Option<NaiveDateTime>, Option<NaiveDateTime>), PpdcError> {
+        let start = |day: NaiveDate| -> Result<NaiveDateTime, PpdcError> {
+            use chrono::TimeZone;
+            self.timezone
+                .from_local_datetime(&day.and_time(chrono::NaiveTime::MIN))
+                .earliest()
+                .map(|t| t.naive_utc())
+                .ok_or_else(|| bad_request("Date range is out of bounds"))
+        };
+        let end = match self.to {
+            Some(to) => Some(start(
+                to.succ_opt().ok_or_else(|| bad_request("Date range is out of bounds"))?,
+            )?),
+            None => None,
+        };
+        Ok((self.from.map(start).transpose()?, end))
+    }
+}
+
+fn bad_request(message: &str) -> PpdcError {
+    PpdcError::new(400, ErrorType::ApiError, message.into())
 }
 
 fn tier(status: &str) -> &'static str {
@@ -424,8 +491,21 @@ pub async fn top(
             ))
         }
     };
+    if let (Some(from), Some(to)) = (query.from, query.to) {
+        if from > to {
+            return Err(bad_request("`from` must be <= `to`"));
+        }
+    }
     let response = blocking(pool, "Writing dimension ranking", move |conn| {
-        top_traces(conn, user_id, &dimension_id, high, limit)
+        let period = match (query.from, query.to) {
+            (None, None) => None,
+            (from, to) => Some(Period {
+                from,
+                to,
+                timezone: timeline::timezone(conn, user_id, query.timezone.as_deref())?,
+            }),
+        };
+        top_traces(conn, user_id, &dimension_id, high, limit, period.as_ref())
     })
     .await?;
     Ok(private(response))
@@ -591,6 +671,7 @@ fn top_traces(
     dimension_id: &str,
     high: bool,
     limit: i64,
+    period: Option<&Period>,
 ) -> Result<TopResponse, PpdcError> {
     require_ai(conn, user_id)?;
     let axis = served_axes(conn, None, Some(dimension_id))?
@@ -605,17 +686,41 @@ fn top_traces(
         )
         .with_details(json!({"code": "dimension_rankings_unavailable"})));
     }
+    let (start, end) = match period {
+        Some(p) => p.utc_bounds()?,
+        None => (None, None),
+    };
     let rows = diesel::sql_query(TOP_SQL)
         .bind::<SqlUuid, _>(user_id)
         .bind::<Text, _>(MODEL_REVISION)
         .bind::<Text, _>(dimension_id)
         .bind::<BigInt, _>(limit)
         .bind::<Bool, _>(high)
+        .bind::<Nullable<Timestamp>, _>(start)
+        .bind::<Nullable<Timestamp>, _>(end)
         .load::<TopRow>(conn)?;
+    let traces_scored = if rows.is_empty() {
+        // The range may be empty while the author has traces.
+        diesel::sql_query(
+            "SELECT count(*) AS value FROM trace_embeddings e
+             JOIN writing_atlas_eligible_traces w ON w.id = e.trace_id AND w.user_id = e.user_id
+             WHERE e.user_id = $1 AND e.model_revision = $2",
+        )
+        .bind::<SqlUuid, _>(user_id)
+        .bind::<Text, _>(MODEL_REVISION)
+        .get_result::<Count>(conn)?
+        .value
+    } else {
+        rows[0].total
+    };
     Ok(TopResponse {
         method: METHOD,
         order: if high { "high" } else { "low" },
-        traces_scored: rows.first().map_or(0, |r| r.scored),
+        traces_scored,
+        traces_in_range: rows.first().map_or(0, |r| r.in_range),
+        from: period.and_then(|p| p.from),
+        to: period.and_then(|p| p.to),
+        timezone: period.map(|p| p.timezone.name()),
         items: rows
             .into_iter()
             .map(|r| TopTrace {
@@ -624,6 +729,8 @@ fn top_traces(
                 finalized_at: r.finalized_at.and_utc(),
                 reference_scaled: axis.scaled(r.raw),
                 raw: round(r.raw, 4),
+                percentile: (r.total - 1 >= MIN_PEERS)
+                    .then(|| (100.0 * r.below as f64 / (r.total - 1) as f64).round() as u8),
             })
             .collect(),
         dimension: axis.meta(),

@@ -179,7 +179,7 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
          INSERT INTO traces(id,user_id,journal_id,title,subtitle,content,interaction_date,trace_type,
              status,finalized_at,is_blank,updated_at)
          VALUES('{trace}','{owner}','{journal}','T','','Finalized body',NOW(),'USER_TRACE','FINALIZED',NOW(),false,NOW());
-         INSERT INTO writing_atlases(user_id, enrollment_id) VALUES('{owner}', gen_random_uuid());"
+         INSERT INTO writing_atlases(user_id, enrollment_id) VALUES('{owner}', gen_random_uuid()) ON CONFLICT (user_id) DO NOTHING;"
     ))
     .unwrap();
     diesel::sql_query(
@@ -340,12 +340,27 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
             .find(|d| d.meta.id == "insight")
             .unwrap();
         assert_eq!(insight.percentile, Some(100), "{insight:?}");
-        let top = top_traces(&mut conn, owner, "insight", true, 3).unwrap();
+        let top = top_traces(&mut conn, owner, "insight", true, 3, None).unwrap();
         assert_eq!(top.traces_scored, 13);
         assert_eq!(top.items[0].trace_id, trace);
         assert!(top.items.windows(2).all(|w| w[0].raw >= w[1].raw));
-        let low = top_traces(&mut conn, owner, "insight", false, 1).unwrap();
+        let low = top_traces(&mut conn, owner, "insight", false, 1, None).unwrap();
         assert_eq!(low.items[0].title.as_deref(), Some("P0"));
+        assert_eq!(top.items[0].percentile, Some(100));
+        assert_eq!(low.items[0].percentile, Some(0));
+        assert_eq!(top.traces_in_range, 13);
+
+        // Within a period: P0..P5 were finalized 60 days ago.
+        let old_day = (Utc::now() - chrono::Duration::days(60)).date_naive();
+        let period = Period { from: Some(old_day - chrono::Days::new(1)), to: Some(old_day + chrono::Days::new(1)), timezone: chrono_tz::UTC };
+        let month = top_traces(&mut conn, owner, "insight", true, 50, Some(&period)).unwrap();
+        assert_eq!((month.traces_scored, month.traces_in_range, month.items.len()), (13, 6, 6));
+        assert_eq!(month.items[0].title.as_deref(), Some("P5"));
+        // Percentiles stay relative to all traces, not to the period.
+        assert_eq!(month.items[0].percentile, Some(42));
+        let empty = Period { from: Some(old_day - chrono::Days::new(10)), to: Some(old_day - chrono::Days::new(5)), timezone: chrono_tz::UTC };
+        let none = top_traces(&mut conn, owner, "insight", true, 5, Some(&empty)).unwrap();
+        assert_eq!((none.traces_scored, none.traces_in_range, none.items.len()), (13, 0, 0));
 
         // Timeline: two months, the older one holds P0..P5 (the lowest), the
         // current one the trace and P6..P11.
@@ -383,7 +398,7 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
         let query: timeline::SummaryQuery = serde_json::from_value(serde_json::json!({})).unwrap();
         assert_eq!(timeline::read_summary(&mut conn, owner, "nope", query).unwrap_err().status_code, 404);
         assert_eq!(
-            top_traces(&mut conn, owner, "nope", true, 3)
+            top_traces(&mut conn, owner, "nope", true, 3, None)
                 .unwrap_err()
                 .status_code,
             404

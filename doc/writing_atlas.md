@@ -212,7 +212,7 @@ Finalized sources never include `draft_embedding`.
 GET /traces/<trace-id>/dimensions[?display=preview|detail]
 GET /me/writing_atlas/dimensions[?display=preview|detail]
 GET /me/writing_atlas/dimensions/<dimension-id>
-GET /me/writing_atlas/dimensions/<dimension-id>/traces[?order=high|low&limit=5]
+GET /me/writing_atlas/dimensions/<dimension-id>/traces[?order=high|low&limit=5&from=&to=&timezone=]
 GET /me/writing_atlas/dimensions/timeline[?bucket=week&from=&to=&timezone=&display=&ids=a,b]
 GET /me/writing_atlas/dimensions/<dimension-id>/summary[?bucket=month&from=&to=&timezone=&recent_days=30]
 ```
@@ -263,9 +263,14 @@ define it, to show users what it measures: for a unipolar dimension the clear
 sentence shows the quality and the neutral one is the same situation without
 it; for a bipolar one they are pole A (1) and pole B (0). `…/dimensions/<id>/traces` ranks the
 caller's finalized traces on one dimension, highest first (or `order=low`), as
-`{dimension, order, traces_scored, items:[{trace_id, title, finalized_at, raw,
-reference_scaled}]}`: the quickest way to see what a dimension means. 404 for
-an unknown or unserved dimension, 503 without pgvector.
+`{dimension, order, traces_scored, traces_in_range, items:[{trace_id, title,
+finalized_at, raw, reference_scaled, percentile}]}`: the quickest way to see
+what a dimension means. `from`/`to` (inclusive local days in `timezone`, the
+user's by default; `limit` up to 50) restrict it to a period, e.g. the top
+traces of one heatmap cell; `percentile` stays relative to all the author's
+traces. One query (~20 ms) instead of one `/traces/:id/dimensions` call per
+trace, which scores all dimensions each time. 404 for an unknown or unserved
+dimension, 503 without pgvector.
 
 ### Dimensions over time
 

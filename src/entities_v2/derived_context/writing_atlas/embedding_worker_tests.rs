@@ -439,7 +439,7 @@ async fn one_warm_child_serves_threads_drafts_and_finalized_work() {
     publish(&pool, &mut conn, thread_id, "Journey.");
     let draft_id = draft(&pool, owner, journal, &text("warm ", 900));
     conn.batch_execute(&format!(
-        "INSERT INTO writing_atlases(user_id, enrollment_id) VALUES('{owner}', gen_random_uuid())"
+        "INSERT INTO writing_atlases(user_id, enrollment_id) VALUES('{owner}', gen_random_uuid()) ON CONFLICT (user_id) DO NOTHING"
     ))
     .unwrap();
 
@@ -533,7 +533,7 @@ fn group_only_skips_users_still_awaiting_embeddings() {
     .create_finalized(&pool)
     .unwrap();
     conn.batch_execute(&format!(
-        "INSERT INTO writing_atlases(user_id, enrollment_id) VALUES('{owner}', gen_random_uuid())"
+        "INSERT INTO writing_atlases(user_id, enrollment_id) VALUES('{owner}', gen_random_uuid()) ON CONFLICT (user_id) DO NOTHING"
     ))
     .unwrap();
     assert!(persist::next_job(&mut conn, true).unwrap().is_none());
