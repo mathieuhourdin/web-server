@@ -16,7 +16,7 @@ ROUND2 = {
         ("Je me demande ce que mon père pense vraiment de mes choix, on n'en parle jamais.", "Je me demande ce que coûte vraiment ce choix d'abonnement."),
         ("Julie m'a soutenu toute la journée, je ne sais pas ce que je ferais sans elle.", "La rampe m'a soutenu toute la montée, sans elle je glissais."),
     ], [
-        ("Antoine est passé, on a refait le monde jusqu'à minuit, il me manquait.", "Je suis passé à la poste, puis j'ai rangé jusqu'à minuit."),
+        ("Samir est passé, on a refait le monde jusqu'à minuit, il me manquait.", "Je suis passé à la poste, puis j'ai rangé jusqu'à minuit."),
         ("Mon frère et moi on s'est enfin expliqués, ça va mieux entre nous.", "Le fichier et le serveur se synchronisent enfin, ça va mieux."),
         ("J'ai vu Clara, elle traverse une période dure, je veux être là pour elle.", "J'ai vu un documentaire, il traite d'une période dure."),
         ("Les collègues m'ont accueilli avec gentillesse, je me sens déjà dans l'équipe.", "Le bureau est grand et lumineux, je me sens déjà installé."),
@@ -60,8 +60,8 @@ ROUND2 = {
     "narrative": dimension("Narrative ↔ reflective", "Mode", [
         ("Le matin on est partis tôt, on a pris le train, puis on a marché jusqu'au lac où on a pique-niqué.", "Ces sorties au lac me font du bien parce qu'elles m'obligent à ralentir."),
         ("Je suis arrivé au bureau, Marc m'a présenté l'équipe, ensuite on a déjeuné et l'après-midi j'ai installé mon poste.", "Ce nouveau travail me pose la question de ce que j'attends vraiment d'une équipe."),
-        ("Hier soir on est allés au bar, puis chez Léo, et on est rentrés à trois heures en taxi.", "Je me demande pourquoi ces soirées me laissent souvent un vide le lendemain."),
-        ("On a roulé quatre-vingts kilomètres, crevé deux fois, et fini sous l'orage au camping.", "Le vélo me montre que la fatigue physique calme mes pensées."),
+        ("Hier soir on est allés au bar, puis chez Inès, et on est rentrés à trois heures en taxi.", "Je me demande pourquoi ces soirées me laissent souvent un vide le lendemain."),
+        ("On a marché vingt kilomètres, raté le bus, et fini sous la pluie à l'auberge.", "La marche me montre que la fatigue physique calme mes pensées."),
         ("Elle m'a appelé, je suis descendu, on a pris un café et elle m'a annoncé la nouvelle.", "Sa nouvelle m'a fait réaliser combien je tiens à notre amitié."),
     ], [
         ("On a visité le musée, mangé une crêpe, puis on a repris le bus vers la gare.", "Les musées me rappellent que j'ai besoin de beauté dans ma vie."),
@@ -84,14 +84,14 @@ ROUND2 = {
     "curiosity": dimension("Curiosity / exploration", "Cognition", [
         ("J'ai découvert ce livre sur les fourmis et je suis fasciné, j'ai envie de tout lire sur le sujet.", "J'ai rangé ce livre sur les fourmis dans la bibliothèque."),
         ("Je me demande comment fonctionne vraiment la mémoire, j'ai envie de creuser ça.", "La mémoire de l'ordinateur est pleine, il faut la vider."),
-        ("Cette idée de Simondon m'intrigue, je veux voir jusqu'où on peut la pousser.", "Le livre de Simondon est à rendre à la bibliothèque mardi."),
+        ("Cette idée de Spinoza m'intrigue, je veux voir jusqu'où on peut la pousser.", "Le livre de Spinoza est à rendre à la bibliothèque mardi."),
         ("Trop intéressant ce podcast sur l'histoire des cartes, ça ouvre plein de questions.", "J'ai écouté un podcast pendant le trajet en voiture."),
         ("Je veux comprendre pourquoi ce langage gère la mémoire comme ça, c'est passionnant.", "Ce langage est installé sur la machine du bureau."),
     ], [
         ("En lisant sur les volcans je me suis passionné, j'ai passé la soirée à chercher.", "J'ai lu le panneau sur les volcans à l'entrée du parc."),
         ("J'ai envie d'explorer ce quartier, chaque rue me donne envie d'en savoir plus.", "J'ai traversé ce quartier pour aller au travail."),
         ("Cette théorie m'ouvre des pistes, je me demande si elle s'applique à mon terrain.", "Cette théorie est au programme du deuxième semestre."),
-        ("J'ai découvert un nouveau format de données, très malin, j'ai hâte de l'essayer.", "Le format de données est décrit dans la documentation."),
+        ("J'ai découvert une technique de reliure très maligne, j'ai hâte de l'essayer.", "La technique de reliure est décrite dans le manuel."),
     ]),
     "gratitude_casual": dimension("Gratitude (casual)", "Emotion", [
         ("Trop de chance d'avoir des potes comme ça, merci la vie franchement.", "Mes potes sont venus à la maison samedi soir."),

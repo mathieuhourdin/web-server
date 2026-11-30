@@ -108,15 +108,19 @@ recomputes, in Rust, the axes whose pairs changed (fingerprint:
 so the API stops serving that axis until it is rebuilt, usually within a poll.
 
 ```sql
--- A new dimension: inserted as draft, embedded and computed automatically.
-INSERT INTO atlas_dimensions (id, label, family, description, status, orthogonal_to, position)
-VALUES ('gratitude', 'Gratitude', 'emotion', 'Thankfulness towards someone.', 'draft', NULL, 20);
+-- A new dimension: inserted as draft (not served), embedded and computed automatically.
+INSERT INTO atlas_dimensions (id, label, family, tags, display, description, status, orthogonal_to, position)
+VALUES ('gratitude', 'Gratitude', 'emotion', ARRAY['positive'], 'detail',
+        'Thankfulness towards someone.', 'draft', NULL, 60);
 INSERT INTO atlas_dimension_pairs (dimension_id, purpose, position, clear_text, neutral_text) VALUES
   ('gratitude', 'build', 1, '…clear sentence…', '…neutral twin…'),
   ('gratitude', 'validation', 1, '…', '…');
 -- Check validation_wins/validation_pairs and the scale, then publish it:
 SELECT * FROM atlas_dimension_axes WHERE dimension_id = 'gratitude';
-UPDATE atlas_dimensions SET status = 'active' WHERE id = 'gratitude';
+UPDATE atlas_dimensions SET status = 'exploratory' WHERE id = 'gratitude';
+-- 'active' (tier "validated") once it passes a blind check; 'retired' hides it.
+-- Placement: display = 'preview' (compact views) or 'detail'.
+UPDATE atlas_dimensions SET display = 'preview' WHERE id = 'gratitude';
 ```
 
 Use at least 3 build and 3 validation pairs on different topics. Neutral twins
@@ -124,8 +128,8 @@ should differ only by the quality; "hard negatives" (same emotional tone,
 without the quality) make an axis more specific. `orthogonal_to` removes
 another dimension's direction (used to clean axes from the emotional load).
 Degenerate definitions are logged and skipped until edited. Playground tools:
-`playground/pipeline/atlas/dimension_candidates.py` and
-`dimension_paragraphs.py`.
+`playground/pipeline/atlas/dimension_candidates.py`,
+`dimension_paragraphs.py` and `dimension_round2.py` (blind check).
 
 ## Hosted titles and summaries
 

@@ -15,6 +15,19 @@ use diesel_migrations::MigrationHarness;
 use super::super::dimensions;
 use super::*;
 
+/// Every dimension after the tiers migration (no drafts remain).
+const SERVED: usize = 52;
+const VALIDATED: [&str; 8] = [
+    "emotional_load",
+    "contentment",
+    "insight",
+    "doubt",
+    "accomplishment",
+    "future",
+    "past",
+    "narrative",
+];
+
 const MIGRATIONS: diesel_migrations::EmbeddedMigrations = diesel_migrations::embed_migrations!();
 
 fn pool() -> DbPool {
@@ -98,7 +111,11 @@ fn axis_of(conn: &mut PgConnection, id: &str) -> Vec<f32> {
 }
 
 fn ids(response: &DimensionsResponse) -> Vec<&str> {
-    response.dimensions.iter().map(|d| d.id.as_str()).collect()
+    response
+        .dimensions
+        .iter()
+        .map(|d| d.meta.id.as_str())
+        .collect()
 }
 
 #[test]
@@ -112,7 +129,7 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
     let mut skipped = HashSet::new();
     assert_eq!(
         dimensions::recompute_axes(&mut conn, &mut skipped).unwrap(),
-        17
+        SERVED
     );
     assert!(dimensions::stale_dimensions(&mut conn).unwrap().is_empty());
     // Accomplishment is perpendicular to the emotional-load direction, and
@@ -175,29 +192,50 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
     .execute(&mut conn)
     .unwrap();
 
-    // Only active dimensions, in their configured order.
-    let response = read(&mut conn, owner, trace).unwrap();
+    // Validated and exploratory dimensions, in their configured order.
+    let response = read(&mut conn, owner, trace, None).unwrap();
+    assert_eq!(response.dimensions.len(), SERVED);
+    let validated: Vec<&str> = response
+        .dimensions
+        .iter()
+        .filter(|d| d.meta.tier == "validated")
+        .map(|d| d.meta.id.as_str())
+        .collect();
+    assert_eq!(validated, VALIDATED);
+    assert!(response.draft_embedding.is_none());
+    // Too few other traces for a percentile.
+    assert!(response.dimensions.iter().all(|d| d.percentile.is_none()));
+    let preview = read(&mut conn, owner, trace, Some("preview")).unwrap();
     assert_eq!(
-        ids(&response),
+        ids(&preview),
         [
             "emotional_load",
             "contentment",
-            "insight",
-            "doubt",
             "accomplishment",
-            "future",
-            "past",
             "narrative"
         ]
     );
-    assert!(response.draft_embedding.is_none());
+    assert!(preview
+        .dimensions
+        .iter()
+        .all(|d| d.meta.display == "preview"));
+    let valence = response
+        .dimensions
+        .iter()
+        .find(|d| d.meta.id == "valence")
+        .unwrap();
+    assert_eq!(
+        (valence.meta.family.as_str(), valence.meta.kind.as_str()),
+        ("emotion", "bipolar")
+    );
+    assert!(valence.meta.tags.contains(&"valence".to_owned()));
     let insight = &response.dimensions[2];
     assert!(insight.raw > 0.6 && insight.raw < 0.71, "{insight:?}");
     assert!(insight.reference_scaled > 0.9, "{insight:?}");
     assert!(response
         .dimensions
         .iter()
-        .filter(|d| d.id != "insight")
+        .filter(|d| d.meta.id != "insight")
         .all(|d| d.raw.abs() < 1e-3));
 
     // A draft: pending until its projection exists, then scored the same way.
@@ -207,7 +245,7 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
          VALUES('{draft}','{owner}','{journal}','Draft','','{long}',NOW(),'USER_TRACE','DRAFT',false,NOW())"
     ))
     .unwrap();
-    let pending = read(&mut conn, owner, draft).unwrap();
+    let pending = read(&mut conn, owner, draft, None).unwrap();
     assert!(pending.dimensions.is_empty());
     assert_eq!(pending.draft_embedding.as_ref().unwrap().status, "pending");
     diesel::sql_query(
@@ -219,9 +257,13 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
     .bind::<Text, _>(MODEL_REVISION)
     .execute(&mut conn)
     .unwrap();
-    let ready = read(&mut conn, owner, draft).unwrap();
+    let ready = read(&mut conn, owner, draft, None).unwrap();
     assert_eq!(ready.draft_embedding.as_ref().unwrap().status, "ready");
-    let doubt = ready.dimensions.iter().find(|d| d.id == "doubt").unwrap();
+    let doubt = ready
+        .dimensions
+        .iter()
+        .find(|d| d.meta.id == "doubt")
+        .unwrap();
     assert!(doubt.raw > 0.9 && doubt.reference_scaled > 0.9, "{doubt:?}");
 
     // Editing a sentence withdraws the axis until it is re-embedded and rebuilt.
@@ -230,14 +272,14 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
          WHERE dimension_id = 'insight' AND purpose = 'build' AND position = 1",
     )
     .unwrap();
-    assert!(!ids(&read(&mut conn, owner, trace).unwrap()).contains(&"insight"));
+    assert!(!ids(&read(&mut conn, owner, trace, None).unwrap()).contains(&"insight"));
     assert!(dimensions::pending_pairs(&mut conn, 10).unwrap().len() == 1);
     embed_all_pairs(&mut conn);
     assert_eq!(
         dimensions::recompute_axes(&mut conn, &mut skipped).unwrap(),
         1
     );
-    assert!(ids(&read(&mut conn, owner, trace).unwrap()).contains(&"insight"));
+    assert!(ids(&read(&mut conn, owner, trace, None).unwrap()).contains(&"insight"));
     conn.batch_execute(
         "UPDATE atlas_dimension_pairs SET clear_text = replace(clear_text, ' (éditée)', '')
          WHERE dimension_id = 'insight'",
@@ -246,16 +288,58 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
     embed_all_pairs(&mut conn);
     dimensions::recompute_axes(&mut conn, &mut skipped).unwrap();
 
-    // A new dimension is just rows; it is served once active.
-    conn.batch_execute("UPDATE atlas_dimensions SET status = 'active' WHERE id = 'planning'")
-        .unwrap();
-    assert!(ids(&read(&mut conn, owner, trace).unwrap()).contains(&"planning"));
+    // Status is data: a draft is not served, an exploratory one is.
     conn.batch_execute("UPDATE atlas_dimensions SET status = 'draft' WHERE id = 'planning'")
         .unwrap();
+    assert!(!ids(&read(&mut conn, owner, trace, None).unwrap()).contains(&"planning"));
+    conn.batch_execute("UPDATE atlas_dimensions SET status = 'exploratory' WHERE id = 'planning'")
+        .unwrap();
+    assert!(ids(&read(&mut conn, owner, trace, None).unwrap()).contains(&"planning"));
+
+    // Percentiles and rankings, where vector search exists.
+    if vector_search_enabled(&mut conn).unwrap() {
+        for k in 0..12 {
+            let peer = Uuid::new_v4();
+            conn.batch_execute(&format!(
+                "INSERT INTO traces(id,user_id,journal_id,title,subtitle,content,interaction_date,trace_type,
+                     status,finalized_at,is_blank,updated_at)
+                 VALUES('{peer}','{owner}','{journal}','P{k}','','Peer body',NOW(),'USER_TRACE','FINALIZED',NOW(),false,NOW())"
+            ))
+            .unwrap();
+            diesel::sql_query(
+                "INSERT INTO trace_embeddings(trace_id,user_id,source_version,model_revision,embedding) VALUES($1,$2,1,$3,$4)",
+            )
+            .bind::<SqlUuid, _>(peer)
+            .bind::<SqlUuid, _>(owner)
+            .bind::<Text, _>(MODEL_REVISION)
+            .bind::<Array<Float4>, _>(vector(&[(3, 0.05 * k as f32), (998, 1.0)]))
+            .execute(&mut conn)
+            .unwrap();
+        }
+        let scored = read(&mut conn, owner, trace, None).unwrap();
+        let insight = scored
+            .dimensions
+            .iter()
+            .find(|d| d.meta.id == "insight")
+            .unwrap();
+        assert_eq!(insight.percentile, Some(100), "{insight:?}");
+        let top = top_traces(&mut conn, owner, "insight", true, 3).unwrap();
+        assert_eq!(top.traces_scored, 13);
+        assert_eq!(top.items[0].trace_id, trace);
+        assert!(top.items.windows(2).all(|w| w[0].raw >= w[1].raw));
+        let low = top_traces(&mut conn, owner, "insight", false, 1).unwrap();
+        assert_eq!(low.items[0].title.as_deref(), Some("P0"));
+        assert_eq!(
+            top_traces(&mut conn, owner, "nope", true, 3)
+                .unwrap_err()
+                .status_code,
+            404
+        );
+    }
 
     // Access rules.
     assert_eq!(
-        read(&mut conn, Uuid::new_v4(), trace)
+        read(&mut conn, Uuid::new_v4(), trace, None)
             .unwrap_err()
             .status_code,
         404
@@ -264,5 +348,8 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
         "UPDATE users SET ai_features_enabled = false WHERE id = '{owner}'"
     ))
     .unwrap();
-    assert_eq!(read(&mut conn, owner, trace).unwrap_err().status_code, 403);
+    assert_eq!(
+        read(&mut conn, owner, trace, None).unwrap_err().status_code,
+        403
+    );
 }

@@ -1,19 +1,32 @@
-//! `GET /traces/:id/dimensions`: how a trace or draft reads on each active
-//! writing dimension. Scores are dot products between the trace's stored
-//! vector and each dimension's axis, computed on read; no model call.
+//! Writing dimensions, read side.
+//!
+//! - `GET /traces/:id/dimensions`: how a trace or draft reads on each served
+//!   dimension, with its percentile among the author's finalized traces.
+//! - `GET /me/writing_atlas/dimensions`: the served dimensions and their tags.
+//! - `GET /me/writing_atlas/dimensions/:id/traces`: the author's traces that
+//!   score highest (or lowest) on one dimension.
+//!
+//! Scores are dot products between stored unit vectors and each dimension's
+//! axis, computed on read; no model call. A dimension is served when its
+//! status is `active` (blind-checked, tier "validated") or `exploratory`
+//! (tier "exploratory") and its axis matches its current sentences.
 
 use axum::{
-    extract::{Extension, Path},
+    extract::{Extension, Path, Query},
     http::header,
     response::IntoResponse,
     Json,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use diesel::{
     prelude::*,
-    sql_types::{Array, Bool, Double, Float4, Nullable, Text, Timestamptz, Uuid as SqlUuid},
+    sql_types::{
+        Array, BigInt, Bool, Double, Float4, Nullable, Text, Timestamp, Timestamptz,
+        Uuid as SqlUuid,
+    },
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
@@ -30,6 +43,52 @@ use super::{
 };
 
 const METHOD: &str = "contrastive-direction/v1";
+/// Percentiles need enough of the author's other traces to mean something.
+const MIN_PEERS: i64 = 10;
+const DEFAULT_TOP: i64 = 5;
+const MAX_TOP: i64 = 20;
+
+/// Served axes: current sentences, oriented the right way.
+const SERVED_AXES_SQL: &str = "
+    SELECT d.id, d.label, d.family, d.tags, d.kind, d.status, d.display, d.description,
+           a.axis, a.neutral_ref, a.clear_ref, a.pairs_hash
+    FROM atlas_dimensions d
+    JOIN atlas_dimension_axes a ON a.dimension_id = d.id AND a.model_revision = $1
+    WHERE d.status IN ('active', 'exploratory') AND a.clear_ref > a.neutral_ref
+      AND a.pairs_hash = atlas_dimension_pairs_hash(d.id)
+      AND ($2::text IS NULL OR d.display = $2)
+      AND ($3::text IS NULL OR d.id = $3)
+    ORDER BY d.position, d.id";
+
+/// Share of the author's other finalized traces scoring below each given raw score.
+const PERCENTILES_SQL: &str = "
+    WITH peers AS MATERIALIZED (
+        SELECT l2_normalize(e.embedding::vector) AS v
+        FROM trace_embeddings e
+        JOIN writing_atlas_eligible_traces w ON w.id = e.trace_id AND w.user_id = e.user_id
+        WHERE e.user_id = $1 AND e.model_revision = $2 AND e.trace_id <> $3
+    ), scores AS (
+        SELECT * FROM unnest($4::text[], $5::float8[]) AS s(id, raw)
+    )
+    SELECT s.id, count(*) AS peers,
+           count(*) FILTER (WHERE -(p.v <#> a.axis::vector) < s.raw) AS below
+    FROM scores s
+    JOIN atlas_dimension_axes a ON a.dimension_id = s.id AND a.model_revision = $2
+    CROSS JOIN peers p
+    GROUP BY s.id";
+
+const TOP_SQL: &str = "
+    SELECT e.trace_id, w.title, w.finalized_at,
+           -(l2_normalize(e.embedding::vector) <#> a.axis::vector) AS raw,
+           count(*) OVER () AS scored
+    FROM trace_embeddings e
+    JOIN writing_atlas_eligible_traces w ON w.id = e.trace_id AND w.user_id = e.user_id
+    JOIN atlas_dimension_axes a ON a.dimension_id = $3 AND a.model_revision = $2
+    WHERE e.user_id = $1 AND e.model_revision = $2
+    ORDER BY CASE WHEN $5 THEN -(l2_normalize(e.embedding::vector) <#> a.axis::vector)
+                  ELSE (l2_normalize(e.embedding::vector) <#> a.axis::vector) END DESC,
+             e.trace_id
+    LIMIT $4";
 
 #[derive(QueryableByName)]
 struct Context {
@@ -54,8 +113,16 @@ struct AxisRow {
     label: String,
     #[diesel(sql_type = Text)]
     family: String,
+    #[diesel(sql_type = Array<Text>)]
+    tags: Vec<String>,
     #[diesel(sql_type = Text)]
     kind: String,
+    #[diesel(sql_type = Text)]
+    status: String,
+    #[diesel(sql_type = Text)]
+    display: String,
+    #[diesel(sql_type = Text)]
+    description: String,
     #[diesel(sql_type = Array<Float4>)]
     axis: Vec<f32>,
     #[diesel(sql_type = Double)]
@@ -66,19 +133,87 @@ struct AxisRow {
     pairs_hash: String,
 }
 
+impl AxisRow {
+    fn scaled(&self, raw: f64) -> f64 {
+        round(
+            (raw - self.neutral_ref) / (self.clear_ref - self.neutral_ref),
+            3,
+        )
+    }
+
+    fn meta(&self) -> DimensionMeta {
+        DimensionMeta {
+            id: self.id.clone(),
+            label: self.label.clone(),
+            family: self.family.clone(),
+            tags: self.tags.clone(),
+            kind: self.kind.clone(),
+            tier: tier(&self.status),
+            display: self.display.clone(),
+            axis_version: self.pairs_hash[..12].to_owned(),
+        }
+    }
+}
+
+#[derive(QueryableByName)]
+struct PercentileRow {
+    #[diesel(sql_type = Text)]
+    id: String,
+    #[diesel(sql_type = BigInt)]
+    peers: i64,
+    #[diesel(sql_type = BigInt)]
+    below: i64,
+}
+
+#[derive(QueryableByName)]
+struct TopRow {
+    #[diesel(sql_type = SqlUuid)]
+    trace_id: Uuid,
+    #[diesel(sql_type = Nullable<Text>)]
+    title: Option<String>,
+    #[diesel(sql_type = Timestamp)]
+    finalized_at: NaiveDateTime,
+    #[diesel(sql_type = Double)]
+    raw: f64,
+    #[diesel(sql_type = BigInt)]
+    scored: i64,
+}
+
+#[derive(QueryableByName)]
+struct Flag {
+    #[diesel(sql_type = Bool)]
+    value: bool,
+}
+
 #[derive(Debug, Serialize)]
-struct DimensionScore {
+struct DimensionMeta {
     id: String,
     label: String,
+    /// Primary tag.
     family: String,
+    /// Secondary tags.
+    tags: Vec<String>,
     kind: String,
+    /// "validated" (checked against blind ratings) or "exploratory".
+    tier: &'static str,
+    /// "preview" (compact views) or "detail".
+    display: String,
+    /// Changes whenever the dimension's sentences or the model change.
+    axis_version: String,
+}
+
+#[derive(Debug, Serialize)]
+struct DimensionScore {
+    #[serde(flatten)]
+    meta: DimensionMeta,
     /// Cosine with the axis. Comparable across traces on one dimension only.
     raw: f64,
     /// 0 ≈ reads like the neutral reference sentences (pole B for a bipolar
     /// dimension), 1 ≈ like the clear ones (pole A). Can leave 0..1.
     reference_scaled: f64,
-    /// Changes whenever the dimension's sentences or the model change.
-    axis_version: String,
+    /// 0–100: share of the author's other finalized traces scoring lower.
+    /// Null below 10 such traces or when vector search is unavailable.
+    percentile: Option<u8>,
 }
 
 #[derive(Debug, Serialize)]
@@ -89,120 +224,349 @@ struct DimensionsResponse {
     draft_embedding: Option<DraftEmbedding>,
 }
 
+#[derive(Debug, Serialize)]
+struct ListedDimension {
+    #[serde(flatten)]
+    meta: DimensionMeta,
+    description: String,
+}
+
+#[derive(Debug, Serialize)]
+struct TopTrace {
+    trace_id: Uuid,
+    title: Option<String>,
+    finalized_at: DateTime<Utc>,
+    raw: f64,
+    reference_scaled: f64,
+}
+
+#[derive(Debug, Serialize)]
+struct TopResponse {
+    method: &'static str,
+    dimension: DimensionMeta,
+    order: &'static str,
+    /// How many of the author's traces were ranked.
+    traces_scored: i64,
+    items: Vec<TopTrace>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DisplayQuery {
+    display: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TopQuery {
+    order: Option<String>,
+    limit: Option<i64>,
+}
+
+fn tier(status: &str) -> &'static str {
+    if status == "active" {
+        "validated"
+    } else {
+        "exploratory"
+    }
+}
+
+fn display_filter(display: Option<String>) -> Result<Option<String>, PpdcError> {
+    match display.as_deref() {
+        None | Some("preview") | Some("detail") => Ok(display),
+        Some(_) => Err(PpdcError::new(
+            400,
+            ErrorType::ApiError,
+            "display must be preview or detail".into(),
+        )),
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    pool: DbPool,
+    what: &'static str,
+    f: impl FnOnce(&mut PgConnection) -> Result<T, PpdcError> + Send + 'static,
+) -> Result<T, PpdcError> {
+    tokio::task::spawn_blocking(move || {
+        let mut conn = pool.get()?;
+        conn.build_transaction()
+            .repeatable_read()
+            .read_only()
+            .run(f)
+    })
+    .await
+    .map_err(|_| PpdcError::new(500, ErrorType::InternalError, format!("{what} failed")))?
+}
+
+fn private<T: Serialize>(body: T) -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "private, no-store")], Json(body))
+}
+
 pub async fn get(
     Extension(pool): Extension<DbPool>,
     Extension(session): Extension<Session>,
     Path(trace_id): Path<Uuid>,
+    Query(query): Query<DisplayQuery>,
 ) -> Result<impl IntoResponse, PpdcError> {
     let user_id = session.user_id.ok_or_else(PpdcError::unauthorized)?;
-    let response = tokio::task::spawn_blocking(move || {
-        let mut conn = pool.get()?;
-        read(&mut conn, user_id, trace_id)
+    let display = display_filter(query.display)?;
+    let response = blocking(pool, "Writing dimensions lookup", move |conn| {
+        read(conn, user_id, trace_id, display.as_deref())
     })
-    .await
-    .map_err(|_| {
-        PpdcError::new(
-            500,
-            ErrorType::InternalError,
-            "Writing dimensions lookup failed".into(),
-        )
-    })??;
-    Ok((
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(response),
+    .await?;
+    Ok(private(response))
+}
+
+pub async fn list(
+    Extension(pool): Extension<DbPool>,
+    Extension(session): Extension<Session>,
+    Query(query): Query<DisplayQuery>,
+) -> Result<impl IntoResponse, PpdcError> {
+    let user_id = session.user_id.ok_or_else(PpdcError::unauthorized)?;
+    let display = display_filter(query.display)?;
+    let dimensions = blocking(pool, "Writing dimensions listing", move |conn| {
+        require_ai(conn, user_id)?;
+        Ok(served_axes(conn, display.as_deref(), None)?
+            .into_iter()
+            .map(|row| ListedDimension {
+                meta: row.meta(),
+                description: row.description,
+            })
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    Ok(private(
+        json!({ "method": METHOD, "dimensions": dimensions }),
     ))
+}
+
+pub async fn top(
+    Extension(pool): Extension<DbPool>,
+    Extension(session): Extension<Session>,
+    Path(dimension_id): Path<String>,
+    Query(query): Query<TopQuery>,
+) -> Result<impl IntoResponse, PpdcError> {
+    let user_id = session.user_id.ok_or_else(PpdcError::unauthorized)?;
+    let limit = query.limit.unwrap_or(DEFAULT_TOP);
+    if !(1..=MAX_TOP).contains(&limit) {
+        return Err(PpdcError::new(
+            400,
+            ErrorType::ApiError,
+            format!("limit must be between 1 and {MAX_TOP}"),
+        ));
+    }
+    let high = match query.order.as_deref() {
+        None | Some("high") => true,
+        Some("low") => false,
+        Some(_) => {
+            return Err(PpdcError::new(
+                400,
+                ErrorType::ApiError,
+                "order must be high or low".into(),
+            ))
+        }
+    };
+    let response = blocking(pool, "Writing dimension ranking", move |conn| {
+        top_traces(conn, user_id, &dimension_id, high, limit)
+    })
+    .await?;
+    Ok(private(response))
+}
+
+fn require_ai(conn: &mut PgConnection, user_id: Uuid) -> Result<(), PpdcError> {
+    let allowed = diesel::sql_query(
+        "SELECT (ai_features_enabled AND ai_features_enabled_by_admin
+                 AND principal_type = 'HUMAN' AND is_platform_user) AS value
+         FROM users WHERE id = $1",
+    )
+    .bind::<SqlUuid, _>(user_id)
+    .get_result::<Flag>(conn)
+    .optional()?
+    .is_some_and(|f| f.value);
+    if allowed {
+        Ok(())
+    } else {
+        Err(ai_disabled())
+    }
+}
+
+fn ai_disabled() -> PpdcError {
+    PpdcError::new(
+        403,
+        ErrorType::ApiError,
+        "AI features are disabled for this account".into(),
+    )
+}
+
+fn vector_search_enabled(conn: &mut PgConnection) -> Result<bool, PpdcError> {
+    Ok(diesel::sql_query(
+        "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')
+                AND to_regtype('vector') IS NOT NULL AS value",
+    )
+    .get_result::<Flag>(conn)?
+    .value)
+}
+
+fn served_axes(
+    conn: &mut PgConnection,
+    display: Option<&str>,
+    id: Option<&str>,
+) -> Result<Vec<AxisRow>, PpdcError> {
+    Ok(diesel::sql_query(SERVED_AXES_SQL)
+        .bind::<Text, _>(MODEL_REVISION)
+        .bind::<Nullable<Text>, _>(display)
+        .bind::<Nullable<Text>, _>(id)
+        .load::<AxisRow>(conn)?
+        .into_iter()
+        .filter(|row| row.axis.len() == DIMENSIONS)
+        .collect())
 }
 
 fn read(
     conn: &mut PgConnection,
     user_id: Uuid,
     trace_id: Uuid,
+    display: Option<&str>,
 ) -> Result<DimensionsResponse, PpdcError> {
-    conn.build_transaction().repeatable_read().read_only().run(|conn| {
-        // Eligibility is rechecked here, not only through the cleanup triggers.
-        let context = diesel::sql_query(
-            "SELECT (u.ai_features_enabled AND u.ai_features_enabled_by_admin
-                     AND u.principal_type = 'HUMAN' AND u.is_platform_user) AS allows_ai,
-                    CASE WHEN t.status = 'DRAFT' THEN
-                        CASE WHEN d.eligible AND s.model_revision = $3 THEN s.embedding END
-                    ELSE (SELECT e.embedding FROM trace_embeddings e
-                          JOIN writing_atlas_eligible_traces w ON w.id = e.trace_id AND w.user_id = e.user_id
-                          WHERE e.trace_id = t.id AND e.model_revision = $3)
-                    END AS vector,
-                    CASE WHEN t.status <> 'DRAFT' THEN NULL
-                         WHEN d.eligible AND s.embedding IS NOT NULL AND s.model_revision = $3 THEN 'ready'
-                         WHEN d.eligible AND s.id IS NOT NULL THEN 'pending'
-                         ELSE 'ineligible' END AS draft_status,
-                    CASE WHEN d.eligible THEN s.embedded_at END AS draft_embedded_at,
-                    coalesce(d.eligible AND s.embedding IS NOT NULL
-                        AND (s.requested_hash IS DISTINCT FROM s.embedded_hash
-                             OR s.model_revision IS DISTINCT FROM $3), false) AS draft_stale
-             FROM traces t
-             JOIN users u ON u.id = t.user_id
-             LEFT JOIN atlas_embedding_sources s ON s.draft_trace_id = t.id AND s.user_id = t.user_id
-             CROSS JOIN LATERAL (
-                 SELECT t.status = 'DRAFT'
-                     AND EXISTS (SELECT 1 FROM atlas_draft_embedding_input(t.id)) AS eligible
-             ) d
-             WHERE t.id = $2 AND t.user_id = $1",
-        )
-        .bind::<SqlUuid, _>(user_id)
-        .bind::<SqlUuid, _>(trace_id)
-        .bind::<Text, _>(MODEL_REVISION)
-        .get_result::<Context>(conn)
-        .optional()?
-        .ok_or_else(|| PpdcError::new(404, ErrorType::ApiError, "Trace not found".into()))?;
-        if !context.allows_ai {
-            return Err(PpdcError::new(
-                403,
-                ErrorType::ApiError,
-                "AI features are disabled for this account".into(),
-            ));
-        }
-        let draft = draft_embedding(
-            context.draft_status.as_deref(),
-            context.draft_embedded_at,
-            context.draft_stale,
-        );
-        let Some(vector) = context.vector.and_then(normalized) else {
-            return Ok(DimensionsResponse {
-                method: METHOD,
-                dimensions: Vec::new(),
-                draft_embedding: draft,
-            });
-        };
-        // Only axes built from the dimension's current sentences are served.
-        let axes = diesel::sql_query(
-            "SELECT d.id, d.label, d.family, d.kind, a.axis, a.neutral_ref, a.clear_ref, a.pairs_hash
-             FROM atlas_dimensions d
-             JOIN atlas_dimension_axes a ON a.dimension_id = d.id AND a.model_revision = $1
-             WHERE d.status = 'active' AND a.clear_ref > a.neutral_ref
-               AND a.pairs_hash = atlas_dimension_pairs_hash(d.id)
-             ORDER BY d.position, d.id",
-        )
-        .bind::<Text, _>(MODEL_REVISION)
-        .load::<AxisRow>(conn)?;
-        let dimensions = axes
-            .into_iter()
-            .filter(|row| row.axis.len() == DIMENSIONS)
-            .map(|row| {
-                let raw: f64 = vector.iter().zip(&row.axis).map(|(v, a)| v * f64::from(*a)).sum();
-                DimensionScore {
-                    reference_scaled: round((raw - row.neutral_ref) / (row.clear_ref - row.neutral_ref), 3),
-                    raw: round(raw, 4),
-                    axis_version: row.pairs_hash[..12].to_owned(),
-                    id: row.id,
-                    label: row.label,
-                    family: row.family,
-                    kind: row.kind,
-                }
-            })
-            .collect();
-        Ok(DimensionsResponse {
+    // Eligibility is rechecked here, not only through the cleanup triggers.
+    let context = diesel::sql_query(
+        "SELECT (u.ai_features_enabled AND u.ai_features_enabled_by_admin
+                 AND u.principal_type = 'HUMAN' AND u.is_platform_user) AS allows_ai,
+                CASE WHEN t.status = 'DRAFT' THEN
+                    CASE WHEN d.eligible AND s.model_revision = $3 THEN s.embedding END
+                ELSE (SELECT e.embedding FROM trace_embeddings e
+                      JOIN writing_atlas_eligible_traces w ON w.id = e.trace_id AND w.user_id = e.user_id
+                      WHERE e.trace_id = t.id AND e.model_revision = $3)
+                END AS vector,
+                CASE WHEN t.status <> 'DRAFT' THEN NULL
+                     WHEN d.eligible AND s.embedding IS NOT NULL AND s.model_revision = $3 THEN 'ready'
+                     WHEN d.eligible AND s.id IS NOT NULL THEN 'pending'
+                     ELSE 'ineligible' END AS draft_status,
+                CASE WHEN d.eligible THEN s.embedded_at END AS draft_embedded_at,
+                coalesce(d.eligible AND s.embedding IS NOT NULL
+                    AND (s.requested_hash IS DISTINCT FROM s.embedded_hash
+                         OR s.model_revision IS DISTINCT FROM $3), false) AS draft_stale
+         FROM traces t
+         JOIN users u ON u.id = t.user_id
+         LEFT JOIN atlas_embedding_sources s ON s.draft_trace_id = t.id AND s.user_id = t.user_id
+         CROSS JOIN LATERAL (
+             SELECT t.status = 'DRAFT'
+                 AND EXISTS (SELECT 1 FROM atlas_draft_embedding_input(t.id)) AS eligible
+         ) d
+         WHERE t.id = $2 AND t.user_id = $1",
+    )
+    .bind::<SqlUuid, _>(user_id)
+    .bind::<SqlUuid, _>(trace_id)
+    .bind::<Text, _>(MODEL_REVISION)
+    .get_result::<Context>(conn)
+    .optional()?
+    .ok_or_else(|| PpdcError::new(404, ErrorType::ApiError, "Trace not found".into()))?;
+    if !context.allows_ai {
+        return Err(ai_disabled());
+    }
+    let draft = draft_embedding(
+        context.draft_status.as_deref(),
+        context.draft_embedded_at,
+        context.draft_stale,
+    );
+    let Some(vector) = context.vector.and_then(normalized) else {
+        return Ok(DimensionsResponse {
             method: METHOD,
-            dimensions,
+            dimensions: Vec::new(),
             draft_embedding: draft,
+        });
+    };
+    let axes = served_axes(conn, display, None)?;
+    let raws: Vec<f64> = axes
+        .iter()
+        .map(|row| {
+            vector
+                .iter()
+                .zip(&row.axis)
+                .map(|(v, a)| v * f64::from(*a))
+                .sum()
         })
+        .collect();
+    let percentiles = percentiles(conn, user_id, trace_id, &axes, &raws)?;
+    let dimensions = axes
+        .into_iter()
+        .zip(raws)
+        .map(|(row, raw)| DimensionScore {
+            percentile: percentiles
+                .iter()
+                .find(|p| p.id == row.id && p.peers >= MIN_PEERS)
+                .map(|p| (100.0 * p.below as f64 / p.peers as f64).round() as u8),
+            reference_scaled: row.scaled(raw),
+            raw: round(raw, 4),
+            meta: row.meta(),
+        })
+        .collect();
+    Ok(DimensionsResponse {
+        method: METHOD,
+        dimensions,
+        draft_embedding: draft,
+    })
+}
+
+fn percentiles(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    trace_id: Uuid,
+    axes: &[AxisRow],
+    raws: &[f64],
+) -> Result<Vec<PercentileRow>, PpdcError> {
+    if axes.is_empty() || !vector_search_enabled(conn)? {
+        return Ok(Vec::new());
+    }
+    Ok(diesel::sql_query(PERCENTILES_SQL)
+        .bind::<SqlUuid, _>(user_id)
+        .bind::<Text, _>(MODEL_REVISION)
+        .bind::<SqlUuid, _>(trace_id)
+        .bind::<Array<Text>, _>(axes.iter().map(|a| a.id.clone()).collect::<Vec<_>>())
+        .bind::<Array<Double>, _>(raws.to_vec())
+        .load(conn)?)
+}
+
+fn top_traces(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    dimension_id: &str,
+    high: bool,
+    limit: i64,
+) -> Result<TopResponse, PpdcError> {
+    require_ai(conn, user_id)?;
+    let axis = served_axes(conn, None, Some(dimension_id))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| PpdcError::new(404, ErrorType::ApiError, "Dimension not found".into()))?;
+    if !vector_search_enabled(conn)? {
+        return Err(PpdcError::new(
+            503,
+            ErrorType::ApiError,
+            "Dimension rankings are unavailable on this server".into(),
+        )
+        .with_details(json!({"code": "dimension_rankings_unavailable"})));
+    }
+    let rows = diesel::sql_query(TOP_SQL)
+        .bind::<SqlUuid, _>(user_id)
+        .bind::<Text, _>(MODEL_REVISION)
+        .bind::<Text, _>(dimension_id)
+        .bind::<BigInt, _>(limit)
+        .bind::<Bool, _>(high)
+        .load::<TopRow>(conn)?;
+    Ok(TopResponse {
+        method: METHOD,
+        order: if high { "high" } else { "low" },
+        traces_scored: rows.first().map_or(0, |r| r.scored),
+        items: rows
+            .into_iter()
+            .map(|r| TopTrace {
+                trace_id: r.trace_id,
+                title: r.title,
+                finalized_at: r.finalized_at.and_utc(),
+                reference_scaled: axis.scaled(r.raw),
+                raw: round(r.raw, 4),
+            })
+            .collect(),
+        dimension: axis.meta(),
     })
 }
 

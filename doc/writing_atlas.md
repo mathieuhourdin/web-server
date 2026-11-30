@@ -208,11 +208,14 @@ Finalized sources never include `draft_embedding`.
 ## Writing dimensions
 
 ```http
-GET /traces/<trace-id>/dimensions
+GET /traces/<trace-id>/dimensions[?display=preview|detail]
+GET /me/writing_atlas/dimensions[?display=preview|detail]
+GET /me/writing_atlas/dimensions/<dimension-id>/traces[?order=high|low&limit=5]
 ```
 
-Private to the author; AI settings apply. Scores a finalized trace, or a draft
-through its latest private projection, on each **active** writing dimension.
+Private to the author; AI settings apply. The first route scores a finalized
+trace, or a draft through its latest private projection, on each **served**
+writing dimension.
 A dimension is a direction in the embedding space defined by minimal sentence
 pairs (a sentence that clearly shows the quality, and a twin about the same
 situation that does not). No model call: each score is a dot product with
@@ -222,8 +225,9 @@ the stored vector.
 {
   "method": "contrastive-direction/v1",
   "dimensions": [
-    { "id": "insight", "label": "Insight", "family": "cognition", "kind": "unipolar",
-      "raw": 0.112, "reference_scaled": 0.72, "axis_version": "1d3678670f13" }
+    { "id": "insight", "label": "Insight", "family": "cognition", "tags": ["reflection"],
+      "kind": "unipolar", "tier": "validated", "display": "detail",
+      "axis_version": "1d3678670f13", "raw": 0.112, "reference_scaled": 0.72, "percentile": 85 }
   ],
   "draft_embedding": { "status": "ready", "embedded_at": "…", "stale": false }
 }
@@ -234,23 +238,46 @@ the stored vector.
 - `reference_scaled`: 0 ≈ reads like the neutral reference sentences, 1 ≈
   like the clear ones; values outside 0–1 are possible. For a `bipolar`
   dimension, 0 is pole B and 1 pole A (e.g. self-criticism ↔ self-compassion).
+- `percentile` (0–100): share of the author's other finalized traces scoring
+  lower on that dimension. Null with fewer than 10 of them, or without
+  pgvector. Easiest to read when many dimensions are shown.
+- `tier`: `validated` dimensions passed a blind check against independent
+  ratings; `exploratory` ones are served to be judged in use.
+- `family` is the primary tag, `tags` the secondary ones; `display` says
+  where to show a dimension: `preview` (compact views) or `detail`.
+  `?display=` filters on it.
 - Scores describe how the text reads, not how its author feels.
 - `axis_version` changes when the dimension's sentences or the model change.
 - No vector yet (finalized trace awaiting the worker, short or pending
   draft): `dimensions` is empty; for a draft, see `draft_embedding` as in
   Related traces. Missing or not the author: 404. AI disabled: 403.
 
-Active dimensions at launch, chosen by a blind check against independent
+`GET /me/writing_atlas/dimensions` lists the served dimensions (same fields
+plus `description`) in display order. `…/dimensions/<id>/traces` ranks the
+caller's finalized traces on one dimension, highest first (or `order=low`), as
+`{dimension, order, traces_scored, items:[{trace_id, title, finalized_at, raw,
+reference_scaled}]}`: the quickest way to see what a dimension means. 404 for
+an unknown or unserved dimension, 503 without pgvector.
+
+Validated dimensions (`status = 'active'`): at launch, chosen by a blind check against independent
 ratings of 50 entries (partial correlation with ratings, controlling for
 length, 0.35–0.54): `emotional_load`, `contentment`, `insight`, `doubt`,
 `accomplishment` (with the emotional load removed). A second round, rated
 blind the same way, added `future` (0.51), `narrative` (bipolar: recounting
-events = 1, reflecting on them = 0; 0.46) and `past` (0.42). Drafts kept for
-later: `introspection`, `self_view`, `bodily`, `abstraction`, `planning`,
+events = 1, reflecting on them = 0; 0.51) and `past` (0.42). Preview by
+default: `emotional_load`, `contentment`, `accomplishment`, `narrative`.
+
+Exploratory (`status = 'exploratory'`), not blind-checked: the earlier
+candidates `introspection`, `self_view`, `bodily`, `abstraction`, `planning`,
 `calm`, `tension` (mostly the emotional load), `relational` (0.28) and
-`curiosity` (only works on passages, 0.40, not whole entries). Rejected:
-rumination and fatigue (both reduce to the emotional load) and gratitude (no
-signal).
+`curiosity` (works on passages, 0.40, not whole entries), plus 35 round-3
+dimensions across emotion (valence, sadness, anxiety, anger, pride, shame,
+guilt, loneliness, hope, nostalgia, relief, enthusiasm, affection, boredom),
+self and cognition (meaning, need for validation, self-care, deliberation,
+theory), writing mode (humour, lists ↔ prose, addressing readers, reported
+speech) and topics (romance, family, friends, work, sport, food, travel,
+health, money, politics, tech, sleep). Rejected after testing: rumination and
+fatigue (both reduce to the emotional load) and gratitude (no signal).
 Dimensions are data (`atlas_dimensions`, `atlas_dimension_pairs`); see
 `ops/writing-atlas/README.md` to add or edit one.
 
