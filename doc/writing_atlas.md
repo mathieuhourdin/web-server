@@ -212,6 +212,8 @@ GET /traces/<trace-id>/dimensions[?display=preview|detail]
 GET /me/writing_atlas/dimensions[?display=preview|detail]
 GET /me/writing_atlas/dimensions/<dimension-id>
 GET /me/writing_atlas/dimensions/<dimension-id>/traces[?order=high|low&limit=5]
+GET /me/writing_atlas/dimensions/timeline[?bucket=week&from=&to=&timezone=&display=&ids=a,b]
+GET /me/writing_atlas/dimensions/<dimension-id>/summary[?bucket=month&from=&to=&timezone=&recent_days=30]
 ```
 
 Private to the author; AI settings apply. The first route scores a finalized
@@ -263,6 +265,42 @@ caller's finalized traces on one dimension, highest first (or `order=low`), as
 `{dimension, order, traces_scored, items:[{trace_id, title, finalized_at, raw,
 reference_scaled}]}`: the quickest way to see what a dimension means. 404 for
 an unknown or unserved dimension, 503 without pgvector.
+
+### Dimensions over time
+
+`…/dimensions/timeline` is a heatmap: rows are dimensions (all served ones,
+or `ids` in that order, or a `display` placement), columns are calendar
+buckets (`day`, `week` by default, `month`; at most 366; the last 365 days by
+default). Each trace is scored on read and placed by `finalized_at` in the
+author's timezone, like the activity heatmap.
+
+```json
+{ "bucket": "week", "buckets": ["2026-11-02", "2026-11-09"], "counts": [5, 0],
+  "traces_scored": 701,
+  "dimensions": [ { "id": "work", "label": "Work", "…": "…",
+    "cells": [ { "percentile": 71.4, "peak_trace_id": "…" }, null ] } ] }
+```
+
+A cell is the **mean percentile** of the traces written in that bucket, each
+ranked among all the author's traces on that dimension (as in the trace
+route). Every row is therefore on the same scale: 50 is usual for the
+author, 80 means that week's writing scored high for them. `null` means
+nothing was written; `counts` gives how many traces each column holds (a
+cell from one trace is noisier than one from ten). `peak_trace_id` is the
+bucket's highest-scoring trace, to open on click. Percentiles are null below
+11 traces. Whole-entry scores barely depend on length (median Spearman 0.07
+over 53 dimensions), so long and short entries weigh the same.
+
+`…/dimensions/<id>/summary` describes one dimension over all of the author's
+traces: `series` per bucket (`{n, percentile, reference_scaled}` or null,
+monthly from the first trace by default), `distribution` of
+`reference_scaled` (quantiles and a 10-bin histogram), and `recent`: the last
+`recent_days` (default 30) against everything before, each as
+`{n, percentile, reference_scaled}`. A recent mean percentile well above 50
+means the author has written more along that dimension lately. Top and
+bottom traces come from `…/<id>/traces`. Both routes: 503 without pgvector,
+400 for an unknown id in `ids` or too many buckets, 404 for an unknown
+dimension in the summary.
 
 Validated dimensions (`status = 'active'`): at launch, chosen by a blind check against independent
 ratings of 50 entries (partial correlation with ratings, controlling for

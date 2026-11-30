@@ -987,8 +987,18 @@ pub fn create_router() -> Router {
         )
         .api_route(
             "/me",
+            "/writing_atlas/dimensions/timeline",
+            get(writing_atlas::dimension_scores::timeline::timeline),
+        )
+        .api_route(
+            "/me",
             "/writing_atlas/dimensions/:id",
             get(writing_atlas::dimension_scores::detail),
+        )
+        .api_route(
+            "/me",
+            "/writing_atlas/dimensions/:id/summary",
+            get(writing_atlas::dimension_scores::timeline::summary),
         )
         .api_route(
             "/me",

@@ -644,3 +644,6 @@ fn round(x: f64, digits: i32) -> f64 {
 #[cfg(test)]
 #[path = "dimension_scores_tests.rs"]
 mod tests;
+
+#[path = "dimension_timeline.rs"]
+pub mod timeline;

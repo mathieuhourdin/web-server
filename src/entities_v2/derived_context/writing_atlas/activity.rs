@@ -16,9 +16,9 @@ const MAX_BUCKETS: usize = 366;
 const MAX_SERIES: usize = 12;
 const DEFAULT_DAYS: u64 = 90;
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Bucket {
+pub(super) enum Bucket {
     #[default]
     Day,
     Week,
@@ -26,7 +26,7 @@ enum Bucket {
 }
 
 impl Bucket {
-    fn start(self, date: NaiveDate) -> Option<NaiveDate> {
+    pub(super) fn start(self, date: NaiveDate) -> Option<NaiveDate> {
         match self {
             Self::Day => Some(date),
             Self::Week => {
@@ -44,7 +44,7 @@ impl Bucket {
         }
     }
 
-    fn dates(self, from: NaiveDate, to: NaiveDate) -> Result<Vec<NaiveDate>, PpdcError> {
+    pub(super) fn dates(self, from: NaiveDate, to: NaiveDate) -> Result<Vec<NaiveDate>, PpdcError> {
         if from > to {
             return Err(bad_request("`from` must be <= `to`"));
         }

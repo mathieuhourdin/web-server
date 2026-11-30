@@ -318,7 +318,9 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
             conn.batch_execute(&format!(
                 "INSERT INTO traces(id,user_id,journal_id,title,subtitle,content,interaction_date,trace_type,
                      status,finalized_at,is_blank,updated_at)
-                 VALUES('{peer}','{owner}','{journal}','P{k}','','Peer body',NOW(),'USER_TRACE','FINALIZED',NOW(),false,NOW())"
+                 VALUES('{peer}','{owner}','{journal}','P{k}','','Peer body',NOW(),'USER_TRACE','FINALIZED',
+                        NOW() - interval '{} days',false,NOW())",
+                if k < 6 { 60 } else { 0 }
             ))
             .unwrap();
             diesel::sql_query(
@@ -344,6 +346,42 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
         assert!(top.items.windows(2).all(|w| w[0].raw >= w[1].raw));
         let low = top_traces(&mut conn, owner, "insight", false, 1).unwrap();
         assert_eq!(low.items[0].title.as_deref(), Some("P0"));
+
+        // Timeline: two months, the older one holds P0..P5 (the lowest), the
+        // current one the trace and P6..P11.
+        let query: timeline::TimelineQuery = serde_json::from_value(serde_json::json!({
+            "bucket": "month", "timezone": "UTC", "ids": "insight,doubt",
+            "from": (Utc::now() - chrono::Duration::days(60)).date_naive(),
+        }))
+        .unwrap();
+        let tl = serde_json::to_value(timeline::read_timeline(&mut conn, owner, query, None).unwrap()).unwrap();
+        assert_eq!(tl["traces_scored"], 13);
+        let rows = tl["dimensions"].as_array().unwrap();
+        assert_eq!((rows.len(), rows[0]["id"].as_str()), (2, Some("insight")));
+        let counts: Vec<u64> = tl["counts"].as_array().unwrap().iter().map(|c| c.as_u64().unwrap()).collect();
+        assert_eq!(counts.iter().sum::<u64>(), 13, "{tl}");
+        assert_eq!((counts[0], *counts.last().unwrap()), (6, 7), "{tl}");
+        let cells = rows[0]["cells"].as_array().unwrap();
+        let (old, now) = (cells[0]["percentile"].as_f64().unwrap(), cells.last().unwrap()["percentile"].as_f64().unwrap());
+        assert!(old < 50.0 && now > 50.0, "{tl}");
+        assert_eq!(cells.last().unwrap()["peak_trace_id"], trace.to_string());
+        let bad: timeline::TimelineQuery = serde_json::from_value(serde_json::json!({"ids": "insight,nope"})).unwrap();
+        assert_eq!(timeline::read_timeline(&mut conn, owner, bad, None).unwrap_err().status_code, 400);
+
+        // Summary of one dimension.
+        let query: timeline::SummaryQuery = serde_json::from_value(serde_json::json!({"timezone": "UTC"})).unwrap();
+        let sum = serde_json::to_value(timeline::read_summary(&mut conn, owner, "insight", query).unwrap()).unwrap();
+        assert_eq!(sum["traces_scored"], 13);
+        assert_eq!(sum["dimension"]["id"], "insight");
+        assert_eq!(sum["recent"]["recent"]["n"], 7, "{sum}");
+        assert_eq!(sum["recent"]["earlier"]["n"], 6, "{sum}");
+        assert!(sum["recent"]["recent"]["percentile"].as_f64() > sum["recent"]["earlier"]["percentile"].as_f64());
+        let hist: u64 = sum["distribution"]["histogram_counts"].as_array().unwrap().iter().map(|c| c.as_u64().unwrap()).sum();
+        assert_eq!(hist, 13);
+        let series_n: u64 = sum["series"].as_array().unwrap().iter().filter_map(|c| c["n"].as_u64()).sum();
+        assert_eq!(series_n, 13, "{sum}");
+        let query: timeline::SummaryQuery = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(timeline::read_summary(&mut conn, owner, "nope", query).unwrap_err().status_code, 404);
         assert_eq!(
             top_traces(&mut conn, owner, "nope", true, 3)
                 .unwrap_err()
