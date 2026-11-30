@@ -54,14 +54,31 @@ struct Context {
 
 /// How the private draft projection used as the query relates to the draft.
 #[derive(Debug, Serialize, PartialEq)]
-struct DraftEmbedding {
+pub(super) struct DraftEmbedding {
     /// `ready`: a vector exists; `pending`: queued, none yet; `ineligible`:
     /// too short, encrypted or otherwise not embedded.
-    status: &'static str,
+    pub(super) status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    embedded_at: Option<DateTime<Utc>>,
+    pub(super) embedded_at: Option<DateTime<Utc>>,
     /// The draft changed since `embedded_at`; a refresh is queued.
+    pub(super) stale: bool,
+}
+
+/// Shared with `dimension_scores`: maps the SQL draft state to the response.
+pub(super) fn draft_embedding(
+    status: Option<&str>,
+    embedded_at: Option<DateTime<Utc>>,
     stale: bool,
+) -> Option<DraftEmbedding> {
+    status.map(|status| DraftEmbedding {
+        status: match status {
+            "ready" => "ready",
+            "pending" => "pending",
+            _ => "ineligible",
+        },
+        embedded_at,
+        stale,
+    })
 }
 
 #[derive(QueryableByName)]
@@ -205,15 +222,11 @@ fn read(
         if !context.allows_ai {
             return Err(PpdcError::new(403, ErrorType::ApiError, "AI features are disabled for this account".into()));
         }
-        let draft = context.draft_status.as_deref().map(|status| DraftEmbedding {
-            status: match status {
-                "ready" => "ready",
-                "pending" => "pending",
-                _ => "ineligible",
-            },
-            embedded_at: context.draft_embedded_at,
-            stale: context.draft_stale,
-        });
+        let draft = draft_embedding(
+            context.draft_status.as_deref(),
+            context.draft_embedded_at,
+            context.draft_stale,
+        );
         let Some(snapshot) = context.snapshot.filter(|_| context.eligible_embedding) else {
             return Ok((Vec::new(), draft));
         };

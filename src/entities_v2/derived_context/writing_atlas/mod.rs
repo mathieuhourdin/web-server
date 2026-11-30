@@ -1,4 +1,6 @@
 mod activity;
+pub mod dimension_scores;
+mod dimensions;
 pub mod embedding_worker;
 pub mod hosted;
 mod model;

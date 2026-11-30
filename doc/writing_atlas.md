@@ -205,6 +205,49 @@ Finalized sources never include `draft_embedding`.
 - Invalid limit: 400. If otherwise ready but the database lacks pgvector:
   503 with `details.code=related_traces_unavailable`.
 
+## Writing dimensions
+
+```http
+GET /traces/<trace-id>/dimensions
+```
+
+Private to the author; AI settings apply. Scores a finalized trace, or a draft
+through its latest private projection, on each **active** writing dimension.
+A dimension is a direction in the embedding space defined by minimal sentence
+pairs (a sentence that clearly shows the quality, and a twin about the same
+situation that does not). No model call: each score is a dot product with
+the stored vector.
+
+```json
+{
+  "method": "contrastive-direction/v1",
+  "dimensions": [
+    { "id": "insight", "label": "Insight", "family": "cognition", "kind": "unipolar",
+      "raw": 0.112, "reference_scaled": 0.72, "axis_version": "1d3678670f13" }
+  ],
+  "draft_embedding": { "status": "ready", "embedded_at": "…", "stale": false }
+}
+```
+
+- `raw` is the cosine with the axis. Compare it **across traces on the same
+  dimension** (or over time); offsets differ between dimensions.
+- `reference_scaled`: 0 ≈ reads like the neutral reference sentences, 1 ≈
+  like the clear ones; values outside 0–1 are possible. For a `bipolar`
+  dimension, 0 is pole B and 1 pole A (e.g. self-criticism ↔ self-compassion).
+- Scores describe how the text reads, not how its author feels.
+- `axis_version` changes when the dimension's sentences or the model change.
+- No vector yet (finalized trace awaiting the worker, short or pending
+  draft): `dimensions` is empty; for a draft, see `draft_embedding` as in
+  Related traces. Missing or not the author: 404. AI disabled: 403.
+
+Active dimensions at launch, chosen by a blind check against independent
+ratings of 50 entries (partial correlation with ratings, controlling for
+length, 0.35–0.54): `emotional_load`, `contentment`, `insight`, `doubt`,
+`accomplishment` (with the emotional load removed). Drafts kept for later:
+`introspection`, `self_view`, `bodily`, `abstraction`, `planning`, `calm`.
+Dimensions are data (`atlas_dimensions`, `atlas_dimension_pairs`); see
+`ops/writing-atlas/README.md` to add or edit one.
+
 ### Related traces from several sources
 
 `POST /traces/related` accepts a JSON body with 1–24 distinct, owned trace IDs.

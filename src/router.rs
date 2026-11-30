@@ -248,6 +248,7 @@ pub fn create_router() -> Router {
     let traces_router = Router::new()
         .api_route("/traces", "/related", post(writing_atlas::similar_traces::post))
         .api_route("/traces", "/:id/related", get(writing_atlas::related::get))
+        .api_route("/traces", "/:id/dimensions", get(writing_atlas::dimension_scores::get))
         .api_route("/traces", "/:id/plume", put(trace::plume::put).delete(trace::plume::delete))
         .api_route("/traces", "/:id/plumes", get(trace::plume::readers))
         .api_route(

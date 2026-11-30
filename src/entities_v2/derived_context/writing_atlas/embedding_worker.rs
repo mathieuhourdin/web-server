@@ -5,7 +5,7 @@
 //! and stopped after an idle window. Saves only write durable rows, so a missed
 //! poll or a restart loses nothing: an expired lease makes unfinished work due.
 
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
@@ -13,7 +13,7 @@ use diesel::{connection::SimpleConnection, PgConnection};
 use tokio::time::{sleep, timeout, Instant};
 
 use super::{
-    persist,
+    dimensions, persist,
     processor::{ensure_embeddings, worker, ComputeWorker, Options, EMBEDDING_BATCH},
     sources::{self, Claim, EmbedRow, Kind},
 };
@@ -40,10 +40,26 @@ impl Default for WorkerConfig {
 
 /// Seconds before an unfinished finalized-trace batch of one user is retried.
 const FINALIZED_RETRY_SECONDS: i32 = 15 * 60;
+/// Pause after a failed dimension-pair embedding, so a bad sentence never hot-loops.
+const DIMENSION_RETRY: Duration = Duration::from_secs(15 * 60);
 
 pub(super) struct Model {
     compute: Option<ComputeWorker>,
     last_used: Instant,
+    /// Pair hashes of degenerate dimension definitions, not retried until edited.
+    skipped_axes: HashSet<String>,
+    dimensions_paused_until: Option<Instant>,
+}
+
+impl Model {
+    pub(super) fn new() -> Self {
+        Self {
+            compute: None,
+            last_used: Instant::now(),
+            skipped_axes: HashSet::new(),
+            dimensions_paused_until: None,
+        }
+    }
 }
 
 pub async fn run(conn: &mut PgConnection, opts: &Options, cfg: &WorkerConfig) -> Result<()> {
@@ -54,10 +70,7 @@ pub async fn run(conn: &mut PgConnection, opts: &Options, cfg: &WorkerConfig) ->
         bail!("another process owns the writing atlas embedding model");
     }
     eprintln!("writing atlas embedding worker: started");
-    let mut model = Model {
-        compute: None,
-        last_used: Instant::now(),
-    };
+    let mut model = Model::new();
     loop {
         let worked = pass(conn, opts, cfg, &mut model).await?;
         if worked {
@@ -74,18 +87,72 @@ pub async fn run(conn: &mut PgConnection, opts: &Options, cfg: &WorkerConfig) ->
     }
 }
 
-/// One scheduling round: a batch of draft/thread work, then a batch of
-/// finalized gap work. Alternating keeps continuous drafting from starving the
-/// backlog, while first drafts and summaries never wait behind a bulk backfill.
+/// One scheduling round: dimension maintenance (rare, a few short
+/// sentences), a batch of draft/thread work, then a batch of finalized gap
+/// work. Alternating keeps continuous drafting from starving the backlog,
+/// while first drafts and summaries never wait behind a bulk backfill.
 pub(super) async fn pass(
     conn: &mut PgConnection,
     opts: &Options,
     cfg: &WorkerConfig,
     model: &mut Model,
 ) -> Result<bool> {
+    let d = dimension_batch(conn, opts, cfg, model).await?;
     let a = source_batch(conn, opts, cfg, model).await?;
     let b = finalized_batch(conn, opts, cfg, model).await?;
-    Ok(a || b)
+    Ok(d || a || b)
+}
+
+/// Embeds dimension pairs that lack vectors for the current model, then
+/// recomputes the axes whose pairs changed. Axis math needs no model.
+async fn dimension_batch(
+    conn: &mut PgConnection,
+    opts: &Options,
+    cfg: &WorkerConfig,
+    model: &mut Model,
+) -> Result<bool> {
+    let mut worked = false;
+    let paused = model
+        .dimensions_paused_until
+        .is_some_and(|until| Instant::now() < until);
+    let pairs = if paused {
+        Vec::new()
+    } else {
+        dimensions::pending_pairs(conn, dimensions::PAIR_BATCH)?
+    };
+    if !pairs.is_empty() {
+        worked = true;
+        let rows: Vec<_> = pairs
+            .iter()
+            .flat_map(|p| [&p.clear_text, &p.neutral_text])
+            .map(|text| EmbedRow {
+                title: "",
+                content: text,
+            })
+            .collect();
+        match embed(model, opts, cfg, &rows, "dimension-pairs").await {
+            Ok(vectors) => {
+                let mut vectors = vectors.into_iter();
+                let mut saved = 0;
+                for pair in &pairs {
+                    let (Some(clear), Some(neutral)) = (vectors.next(), vectors.next()) else {
+                        break;
+                    };
+                    saved += usize::from(dimensions::save_pair(conn, pair, clear, neutral)?);
+                }
+                eprintln!(
+                    "writing atlas dimensions: pairs embedded={saved}/{}",
+                    pairs.len()
+                );
+            }
+            Err(error) => {
+                eprintln!("writing atlas dimensions: pair embedding failed: {error:#}");
+                model.dimensions_paused_until = Some(Instant::now() + DIMENSION_RETRY);
+            }
+        }
+    }
+    worked |= dimensions::recompute_axes(conn, &mut model.skipped_axes)? > 0;
+    Ok(worked)
 }
 
 async fn source_batch(

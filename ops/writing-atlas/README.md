@@ -99,6 +99,34 @@ Postgres and a nightly `group-only` run present: cold and warm calls for a
 short synthetic draft and a batch of long ones, peak RSS, and that the child
 exits after the idle window.
 
+## Writing dimensions
+
+The embedding worker also maintains `atlas_dimension_axes`. Each pass it embeds
+dimension pairs without vectors for the current model (4 pairs per call) and
+recomputes, in Rust, the axes whose pairs changed (fingerprint:
+`atlas_dimension_pairs_hash`). Editing a sentence clears its vectors (trigger),
+so the API stops serving that axis until it is rebuilt, usually within a poll.
+
+```sql
+-- A new dimension: inserted as draft, embedded and computed automatically.
+INSERT INTO atlas_dimensions (id, label, family, description, status, orthogonal_to, position)
+VALUES ('gratitude', 'Gratitude', 'emotion', 'Thankfulness towards someone.', 'draft', NULL, 20);
+INSERT INTO atlas_dimension_pairs (dimension_id, purpose, position, clear_text, neutral_text) VALUES
+  ('gratitude', 'build', 1, '…clear sentence…', '…neutral twin…'),
+  ('gratitude', 'validation', 1, '…', '…');
+-- Check validation_wins/validation_pairs and the scale, then publish it:
+SELECT * FROM atlas_dimension_axes WHERE dimension_id = 'gratitude';
+UPDATE atlas_dimensions SET status = 'active' WHERE id = 'gratitude';
+```
+
+Use at least 3 build and 3 validation pairs on different topics. Neutral twins
+should differ only by the quality; "hard negatives" (same emotional tone,
+without the quality) make an axis more specific. `orthogonal_to` removes
+another dimension's direction (used to clean axes from the emotional load).
+Degenerate definitions are logged and skipped until edited. Playground tools:
+`playground/pipeline/atlas/dimension_candidates.py` and
+`dimension_paragraphs.py`.
+
 ## Hosted titles and summaries
 
 After grouping, run `bash run-hosted-descriptions.sh <user-uuid>` on the VM.

@@ -9,7 +9,6 @@ use diesel::{
     connection::SimpleConnection, prelude::*, r2d2::ConnectionManager, sql_types::*, PgConnection,
 };
 use diesel_migrations::MigrationHarness;
-use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::{
@@ -449,12 +448,15 @@ async fn one_warm_child_serves_threads_drafts_and_finalized_work() {
     let script = dir.join("stub.py");
     std::fs::write(
         &script,
-        "import json, sys, pathlib\n\
+        "import json, sys, pathlib, hashlib, random\n\
          pathlib.Path(sys.argv[1], 'starts').open('a').write('x')\n\
+         def vec(row):\n\
+         \x20   r = random.Random(hashlib.sha256((row['title'] + row['content']).encode()).hexdigest())\n\
+         \x20   return [r.gauss(0, 1) for _ in range(1024)]\n\
          for line in sys.stdin:\n\
          \x20   r = json.loads(line)\n\
          \x20   assert r['op'] == 'embed', r['op']\n\
-         \x20   print(json.dumps([[0.01] * 1024 for _ in r['rows']]), flush=True)\n",
+         \x20   print(json.dumps([vec(row) for row in r['rows']]), flush=True)\n",
     )
     .unwrap();
     let opts = Options {
@@ -469,14 +471,11 @@ async fn one_warm_child_serves_threads_drafts_and_finalized_work() {
         idle_unload: Duration::from_secs(60),
         call_timeout: Duration::from_secs(30),
     };
-    let mut model = Model {
-        compute: None,
-        last_used: Instant::now(),
-    };
+    let mut model = Model::new();
     let mut passes = 0;
     while pass(&mut conn, &opts, &cfg, &mut model).await.unwrap() {
         passes += 1;
-        assert!(passes < 10);
+        assert!(passes < 40);
     }
     assert_eq!(
         std::fs::read_to_string(dir.join("starts")).unwrap(),

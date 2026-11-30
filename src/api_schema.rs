@@ -187,6 +187,7 @@ fn purpose(method: &str, path: &str, fallback: &str) -> String {
         ("GET","/me/writing_atlas/projection")=>"Read snapshot-bound private Atlas coordinates using three group anchors or a cached UMAP. Requires snapshot=<generated_at>. Returns 409 for a changed snapshot or unavailable layout. Never returns raw embeddings or trace content.",
         ("GET","/me/writing_atlas/activity")=>"Compare finalized trace counts across Atlas groups and domains. Requires snapshot=<generated_at>. Accepts comma-separated series IDs and day/week/month buckets. Returns zero-filled series and a deduplicated Atlas total.",
         ("GET","/traces/:id/related")=>"Author only. Find up to 10 related Atlas traces using exact cosine search; defaults to 5. Returns {items:[{trace_id,title,finalized_at,similarity}]}; for a draft also draft_embedding:{status:ready|pending|ineligible,embedded_at?,stale}, using its latest private projection as the query. AI settings apply; no embeddings or trace content returned.",
+        ("GET","/traces/:id/dimensions")=>"Author only. Score a finalized trace or a draft on each active writing dimension (directions in the embedding space defined by clear/neutral sentence pairs). Returns {method, dimensions:[{id,label,family,kind,raw,reference_scaled,axis_version}]}; for a draft also draft_embedding. raw compares traces on one dimension; reference_scaled is 0 like the neutral reference sentences, 1 like the clear ones. AI settings apply; no model call, no vectors returned.",
         ("POST","/traces/related")=>"Author only. Find Atlas traces related to 1–24 supplied trace IDs. Returns ranked suggestions with evidence from the source traces. Excludes all sources; no model calls.",
         ("GET","/writing_threads/:id/related_traces")=>"Owner only. Find Atlas traces related to a writing thread using up to 24 anchors across its progression. Excludes all thread members; no model calls.",
         ("GET","/me/writing_nudges/current")=>"Select or retrieve one stable, private writing nudge for the caller; returns {nudge:object|null}. Fetching does not record exposure. Independent of feed pagination and AI consent.",
@@ -313,7 +314,7 @@ pub async fn schema() -> Json<Value> {
                     "blogs"
                 } else if path.starts_with("/me/writing_nudges/") || path == "/admin/analytics/writing_nudges" {
                     "writing_nudges"
-                } else if path == "/me/writing_atlas" || path.starts_with("/me/writing_atlas/") || matches!(path.as_str(), "/traces/:id/related" | "/traces/related") {
+                } else if path == "/me/writing_atlas" || path.starts_with("/me/writing_atlas/") || matches!(path.as_str(), "/traces/:id/related" | "/traces/related" | "/traces/:id/dimensions") {
                     "writing_atlas"
                 } else if path.contains("writing_threads") {
                     "writing_threads"
