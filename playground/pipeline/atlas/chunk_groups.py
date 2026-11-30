@@ -39,6 +39,36 @@ from compute import (cosine_similarity, distinctive_terms, fit_clusters, keyword
                      members_and_rankings, reduce_vectors, residual_groups)
 
 SIZES = {"300-1200": (300, 1200), "800-2000": (800, 2000)}
+# How an entry is written rather than what it is about.
+FORM_AXES = ("planning", "future", "past", "narrative", "list_notes", "audience", "dialogue", "decision")
+
+
+def form_basis(device):
+    """Orthonormal basis of the writing-form dimension axes (cached seed vectors)."""
+    from dimension_candidates import axis_of
+    from dimension_paragraphs import axes as round1_axes
+    from dimension_round2 import vectors_for
+    from dimension_round2_seeds import REUSED, ROUND2
+    from dimension_round3_seeds import ROUND3
+    out = OUTPUT / "writing-modes"
+    found = {k: v for k, v in round1_axes().items() if k in FORM_AXES}
+    seeds = REUSED | ROUND2
+    svec = vectors_for([x for d in seeds.values() for p in d["build"] + d["validation"] for x in p],
+                       out / "round2-vectors.npz", device)
+    r3vec = vectors_for([x for d in ROUND3.values() for p in d["build"] + d["validation"] for x in p],
+                        out / "round3-vectors.npz", device)
+    for name in FORM_AXES:
+        if name in seeds:
+            found[name] = axis_of(seeds[name]["build"], svec)
+        elif name in ROUND3:
+            found[name] = axis_of(ROUND3[name]["build"], r3vec)
+    assert set(found) == set(FORM_AXES), set(FORM_AXES) - set(found)
+    q, _ = np.linalg.qr(np.stack([found[n] for n in FORM_AXES]).astype(np.float64).T)
+    return q.T
+
+
+def without_form(vectors, basis):
+    return normalize(vectors - (vectors @ basis.T) @ basis)
 
 
 # ---- grouping methods --------------------------------------------------------------
@@ -129,6 +159,12 @@ def knn_groups(vectors, owner, k=12, resolution=.075):
 
 def full_knn(trace_vectors, chunk, args):
     return full(trace_vectors, chunk, args, grouping="knn")
+
+
+def knn_topic(trace_vectors, chunk, args):
+    """Same as full_knn, on passage vectors with the writing-form directions removed."""
+    topic = dict(chunk, vectors=without_form(chunk["vectors"], args.form_basis))
+    return full(trace_vectors, topic, args, grouping="knn")
 
 
 def segment(chunk, threshold):
@@ -323,6 +359,7 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     rng = np.random.default_rng(42)
+    args.form_basis = form_basis(args.device)
     traces, vectors, _, _ = cached_dataset(args.dataset)
     vectors = normalize(vectors.astype(np.float64))
     corpus_words = keyword_counts(t.title for t in traces)
@@ -346,7 +383,7 @@ def main():
         rows = {}
         seg50, seg55, seg60 = segments(.50), segments(.55), segments(.60)
         for name, method in (("baseline", baseline), ("light", light), ("full", full),
-                             ("full-masked", full_masked), ("full-knn", full_knn),
+                             ("full-masked", full_masked), ("full-knn", full_knn), ("knn-topic", knn_topic),
                              ("seg-0.50", seg50), ("seg-0.55", seg55), ("seg-0.60", seg60)):
             share, groups = method(vectors, chunk, args)
             row = describe(share, chunk, len(traces))
