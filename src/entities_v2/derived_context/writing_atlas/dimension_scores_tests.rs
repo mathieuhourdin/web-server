@@ -290,7 +290,7 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
 
     // The example sentences explain a dimension.
     let insight = dimension_detail(&mut conn, owner, "insight").unwrap();
-    assert_eq!(insight.examples.len(), 6);
+    assert_eq!(insight.examples.len(), 28, "served and round-4 pairs");
     assert_eq!(insight.examples[0].purpose, "build");
     assert!(insight.examples[0]
         .clear_text

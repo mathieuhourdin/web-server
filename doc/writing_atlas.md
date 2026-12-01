@@ -315,6 +315,14 @@ length, 0.35–0.54): `emotional_load`, `contentment`, `insight`, `doubt`,
 blind the same way, added `future` (0.51), `narrative` (bipolar: recounting
 events = 1, reflecting on them = 0; 0.51) and `past` (0.42). Preview by
 default: `emotional_load`, `contentment`, `accomplishment`, `narrative`.
+Round 4 added pairs to seven of them (16 build and 6 validation pairs each for
+`emotional_load`, `contentment`, `insight`, `doubt`, `past` and `narrative`,
+whose neutral side keeps the subject but varies the way of writing about it;
+8 build pairs for `accomplishment` in its existing design; `future`
+unchanged). Against 40 further entries rated blind, the mean rank correlation
+went from 0.36 to 0.48, and split-half stability from 0.66 to 0.86
+(`playground/pipeline/atlas/active_pairs.py`). `examples` now lists up to 40
+pairs per dimension, build pairs first.
 
 Exploratory (`status = 'exploratory'`), not blind-checked: the earlier
 candidates `introspection`, `self_view`, `bodily`, `abstraction`, `planning`,
