@@ -64,7 +64,7 @@ struct PairRow {
 }
 
 /// Quality of dimension at position p lives on basis p; each pair has its own
-/// topic basis (100+). Accomplishment's clear sentences also carry the
+/// topic basis (100+, wrapping). Accomplishment's clear sentences also carry the
 /// emotional load (basis 1), which orthogonalization must remove.
 fn embed_all_pairs(conn: &mut PgConnection) {
     let pairs: Vec<PairRow> = diesel::sql_query(
@@ -75,7 +75,8 @@ fn embed_all_pairs(conn: &mut PgConnection) {
     .load(conn)
     .unwrap();
     for (n, pair) in pairs.iter().enumerate() {
-        let topic = 100 + n;
+        // Topics wrap once there are more pairs than free coordinates.
+        let topic = 100 + n % (DIMENSIONS - 100);
         let quality = pair.dim_position as usize;
         let mut clear = vec![(topic, 1.0), (quality, 1.0)];
         if pair.dimension_id == "accomplishment" {

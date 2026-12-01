@@ -327,8 +327,15 @@ exploratory dimensions: pairs added to `planning`, `tension`,
 `abstract_ideas` and `tech`; pairs replaced for `list_notes`, `enthusiasm`,
 `work`, `friends_social`, `valence` and `curiosity` (holdout mean 0.41 to
 0.46, stability 0.77 to 0.91). `humor` (no signal with any pair set) and
-`relational` keep their pairs. How to run a round:
-`ops/writing-atlas/README.md`.
+`relational` keep their pairs. Round 6 covered the 32 remaining exploratory
+dimensions, rated on 154 entries (including 64 drawn by theme words, since
+most have few strong cases among random entries): pairs added to 20, replaced
+for `shame`, `relief`, `dialogue`, `food` and `travel_nature`; `self_view`,
+`bodily`, `anxiety`, `affection`, `boredom`, `decision` and `health` keep
+theirs (pooled correlation 0.27 to 0.35 and stability 0.58 to 0.85 on the 25
+changed). Weakest after round 6, to read with care: `self_view`, `bodily`,
+`boredom`, `dialogue`, `travel_nature`, `decision` (below 0.20). How to run a
+round: `ops/writing-atlas/README.md`.
 
 Exploratory (`status = 'exploratory'`), not blind-checked: the earlier
 candidates `introspection`, `self_view`, `bodily`, `abstraction`, `planning`,

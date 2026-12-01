@@ -156,7 +156,9 @@ against reports of the same plan done measured "not a story").
    served pairs, the candidates and both together against blind ratings of 50
    entries and picks one per dimension; `--holdout` then checks the choice once
    on 40 other rated entries. Ratings live in the gitignored output directory;
-   a dimension without ratings must be rated blind first.
+   a dimension without ratings must be rated blind first. For dimensions with
+   few strong cases among random entries, rate extra entries drawn by theme
+   words (never by axis scores) and choose with `--pooled` on all ratings.
 4. `dimension_pairs_migration.py <export> --sets <module> --add ... --replace ...
    --name <migration> --comment ...` writes the migration (add = keep the
    served pairs, replace = candidates only, with a down migration restoring the

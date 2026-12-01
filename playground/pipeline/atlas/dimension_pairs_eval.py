@@ -16,7 +16,11 @@ candidates alone ("new") and both together ("merged"), on:
 
 Choice rule, applied on dev only: the set with the best dev correlation, unless
 it is less stable than the served one; the holdout then confirms or vetoes
-(a drop of more than 0.10 against prod keeps prod). Numbers only, no entry text.
+(a drop of more than 0.10 against prod keeps prod). With --pooled (dimensions
+with few positive entries), the choice uses all rated entries together: dev,
+holdout and a keyword-themed set (themed-labels-6.json, entries drawn by theme
+words, never by axis scores). Within 0.02 of the best, the merged set is
+preferred (as valid and more stable). Numbers only, no entry text.
 """
 
 import argparse
@@ -33,8 +37,10 @@ from writing_modes import cached_dataset
 
 OUT = OUTPUT / "writing-modes"
 DEV_FILES = ("llm-labels.json", "llm-labels-2.json", "llm-labels-3.json")
-HOLDOUT_FILES = ("holdout-labels.json", "holdout-labels-5.json")
-DEV_KEY = {"emotional_load": "distress"}  # rated under its rubric name
+HOLDOUT_FILES = ("holdout-labels.json", "holdout-labels-5.json", "holdout-labels-6.json")
+THEMED_FILES = ("themed-labels-6.json",)
+DEV_KEY = {"emotional_load": "distress"}
+TIE = 0.02  # differences this small are noise at 50-150 rated entries  # rated under its rubric name
 
 
 def unit(v):
@@ -90,66 +96,85 @@ def main():
     parser.add_argument("--sets", nargs="+", required=True, help="seed modules with PAIRS")
     parser.add_argument("--dims", nargs="*", help="default: every dimension in the seed modules")
     parser.add_argument("--holdout", action="store_true", help="also report the holdout (read once)")
+    parser.add_argument("--pooled", action="store_true",
+                        help="choose on all rated entries (dev, holdout, themed) for dimensions with few positives")
     parser.add_argument("--device", default="auto")
     args = parser.parse_args()
     rng = np.random.default_rng(0)
     traces, X, _, _ = cached_dataset(args.dataset)
     index = {t.id: i for i, t in enumerate(traces)}
     log_len = np.log([len(t.body) for t in traces])
-    dev = json.loads((OUT / "blind-review.json").read_text(encoding="utf-8"))
-    dev_rows = [index[c["trace_id"]] for c in dev]
-    dev_labels = load_labels(dev, DEV_FILES)
-    hold = json.loads((OUT / "holdout-review.json").read_text(encoding="utf-8"))
-    hold_rows = [index[c["trace_id"]] for c in hold]
-    hold_labels = load_labels(hold, HOLDOUT_FILES) if args.holdout else {}
+
+    def rated(review_file, label_files):
+        path = OUT / review_file
+        if not path.exists():
+            return [], {}
+        review = json.loads(path.read_text(encoding="utf-8"))
+        return [index[c["trace_id"]] for c in review], load_labels(review, label_files)
+
+    sets = {"dev": rated("blind-review.json", DEV_FILES)}
+    if args.holdout or args.pooled:
+        sets["holdout"] = rated("holdout-review.json", HOLDOUT_FILES)
+    if args.pooled:
+        sets["themed"] = rated("themed-review.json", THEMED_FILES)
+    dev_rows, dev_labels = sets["dev"]
 
     prod, orth = served(args.served_pairs)
     new = candidates(args.sets, args.device)
     dims = args.dims or list(new)
+    criterion = "pooled" if args.pooled else "dev"
     results = {}
     for name in dims:
-        key = DEV_KEY.get(name, name)
-        if key not in dev_labels:
-            print(f"\n== {name}: no dev ratings, skipped")
+        keys = {s: (DEV_KEY.get(name, name) if s == "dev" else name) for s in sets}
+        avail = {s: keys[s] for s in sets if keys[s] in sets[s][1]}
+        if criterion not in ("pooled",) and "dev" not in avail or not avail:
+            print(f"\n== {name}: no ratings, skipped")
             continue
         ref = orth.get(name)
         options = {"prod": prod[name]["build"], "new": new[name]["build"],
                    "merged": np.concatenate([new[name]["build"], prod[name]["build"]])}
-        print(f"\n== {name} ({int((dev_labels[key] >= 2).sum())}/50 dev rated 2-3"
-              + (f"; orthogonal to {ref}" if ref else "") + ")")
+        strong = {s: int((sets[s][1][k] >= 2).sum()) for s, k in avail.items()}
+        print(f"\n== {name} (rated 2-3: " + ", ".join(f"{s} {n}" for s, n in strong.items()) + ")"
+              + (f"; orthogonal to {ref}" if ref else ""))
         rows = {}
         for option, B in options.items():
-            reference = prod[ref]["build"] if ref else None
-            a = axis(B, reference)
-            score = X[dev_rows] @ a
+            a = axis(B, prod[ref]["build"] if ref else None)
             k = min(4, len(B) // 2)
             agree = np.mean([rho(X @ unit(B[p[:k]].mean(0)), X @ unit(B[p[k:2 * k]].mean(0)))
                              for p in (rng.permutation(len(B)) for _ in range(60))])
             m = len(B) / k
-            row = {"pairs": len(B), "dev": rho(dev_labels[key], score),
-                   "dev_len": partial(dev_labels[key], score, log_len[dev_rows]),
-                   "stability": m * agree / (1 + (m - 1) * agree)}
-            follows = sorted(((rho(dev_labels[o], score), o) for o in dev_labels
-                              if o != key and dev_labels[o].std() > 0), key=lambda t: -abs(t[0]))[:3]
-            line = (f"  {option:7} pairs {len(B):2}  dev {row['dev']:+.2f} (len {row['dev_len']:+.2f})"
-                    f"  stability {row['stability']:.2f}")
-            if name in hold_labels:
-                h = X[hold_rows] @ a
-                row["holdout"] = rho(hold_labels[name], h)
-                line += f"  holdout {row['holdout']:+.2f}"
-            print(line + "  follows " + ", ".join(f"{o} {r:+.2f}" for r, o in follows))
+            row = {"pairs": len(B), "stability": m * agree / (1 + (m - 1) * agree)}
+            all_rows, all_y = [], []
+            for s, key in avail.items():
+                r, labels = sets[s]
+                row[s] = rho(labels[key], X[r] @ a)
+                all_rows += r
+                all_y += list(labels[key])
+            if args.pooled:
+                row["pooled"] = rho(np.array(all_y), X[all_rows] @ a)
+            line = f"  {option:7} pairs {len(B):2}  stability {row['stability']:.2f}  " + "  ".join(
+                f"{s} {row[s]:+.2f}" for s in (*avail, *(["pooled"] if args.pooled else [])))
+            if "dev" in avail:
+                score = X[dev_rows] @ a
+                follows = sorted(((rho(dev_labels[o], score), o) for o in dev_labels
+                                  if o != keys["dev"] and dev_labels[o].std() > 0), key=lambda t: -abs(t[0]))[:3]
+                line += "  follows " + ", ".join(f"{o} {r:+.2f}" for r, o in follows)
+            print(line)
             rows[option] = row
         stable = [o for o in rows if rows[o]["stability"] >= rows["prod"]["stability"] - 1e-9]
-        choice = max(stable, key=lambda o: rows[o]["dev"])
-        if "holdout" in rows["prod"] and rows[choice]["holdout"] < rows["prod"]["holdout"] - 0.10:
+        choice = max(stable, key=lambda o: rows[o][criterion])
+        # Within noise of the best, prefer the merged set: as valid, and more stable.
+        if choice != "merged" and rows["merged"][criterion] >= rows[choice][criterion] - TIE:
+            choice = "merged"
+        if not args.pooled and "holdout" in rows["prod"] and rows[choice]["holdout"] < rows["prod"]["holdout"] - 0.10:
             choice = "prod"
         print(f"  -> {choice}")
-        results[name] = {"options": rows, "choice": choice}
+        results[name] = {"options": rows, "choice": choice, "criterion": criterion}
     print("\n== choices")
     for name, r in results.items():
         c, p = r["options"][r["choice"]], r["options"]["prod"]
-        print(f"  {name:16} {r['choice']:7} dev {p['dev']:+.2f} -> {c['dev']:+.2f}"
-              + (f"  holdout {p['holdout']:+.2f} -> {c['holdout']:+.2f}" if "holdout" in c else "")
+        shown = [x for x in ("dev", "holdout", "themed", "pooled") if x in c]
+        print(f"  {name:16} {r['choice']:7} " + "  ".join(f"{x} {p[x]:+.2f} -> {c[x]:+.2f}" for x in shown)
               + f"  stability {p['stability']:.2f} -> {c['stability']:.2f}")
     (OUT / "dimension-pairs-results.json").write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8")
 
