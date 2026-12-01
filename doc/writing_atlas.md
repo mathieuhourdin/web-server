@@ -321,8 +321,14 @@ whose neutral side keeps the subject but varies the way of writing about it;
 8 build pairs for `accomplishment` in its existing design; `future`
 unchanged). Against 40 further entries rated blind, the mean rank correlation
 went from 0.36 to 0.48, and split-half stability from 0.66 to 0.86
-(`playground/pipeline/atlas/active_pairs.py`). `examples` now lists up to 40
-pairs per dimension, build pairs first.
+(`playground/pipeline/atlas/dimension_pairs_eval.py`). `examples` now lists
+up to 40 pairs per dimension, build pairs first. Round 5 did the same for ten
+exploratory dimensions: pairs added to `planning`, `tension`,
+`abstract_ideas` and `tech`; pairs replaced for `list_notes`, `enthusiasm`,
+`work`, `friends_social`, `valence` and `curiosity` (holdout mean 0.41 to
+0.46, stability 0.77 to 0.91). `humor` (no signal with any pair set) and
+`relational` keep their pairs. How to run a round:
+`ops/writing-atlas/README.md`.
 
 Exploratory (`status = 'exploratory'`), not blind-checked: the earlier
 candidates `introspection`, `self_view`, `bodily`, `abstraction`, `planning`,

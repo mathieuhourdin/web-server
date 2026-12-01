@@ -131,6 +131,42 @@ Degenerate definitions are logged and skipped until edited. Playground tools:
 `playground/pipeline/atlas/dimension_candidates.py`,
 `dimension_paragraphs.py` and `dimension_round2.py` (blind check).
 
+### Improving a dimension's pairs
+
+What rounds 4 and 5 showed: an axis built from 3-5 pairs depends a lot on the
+sentences chosen (two such sets share about 8 of their top 20 entries); 16 or
+more pairs make it stable, and adding pairs beyond that mostly removes luck.
+What matters most is the neutral side: keep the subject and vary the way of
+writing about it (the bare fact, an analysis, an open question, a short plan,
+the decided version, the person only in passing...). A neutral side that is
+always the same other mode turns the axis into "not that mode" (planning
+against reports of the same plan done measured "not a story").
+
+1. Write 16 build and 6 validation pairs per dimension in a seed module
+   (`playground/pipeline/atlas/dimension_pairs_round5.py` is the model): mostly
+   short, some 60-90 word paragraphs and lists, few implicit pairs. Synthetic
+   text only, generic names and situations.
+2. Export the served pairs with texts and vectors:
+   `SELECT json_agg(json_build_object('d', p.dimension_id, 'status', d.status,
+   'kind', d.kind, 'orth', d.orthogonal_to, 'purpose', p.purpose, 'pos',
+   p.position, 'clear_text', p.clear_text, 'neutral_text', p.neutral_text,
+   'c', p.clear_embedding, 'n', p.neutral_embedding)) FROM atlas_dimension_pairs p
+   JOIN atlas_dimensions d ON d.id = p.dimension_id WHERE d.status <> 'retired'`.
+3. `dimension_pairs_eval.py <export> <pairs.json> --sets <module>` compares the
+   served pairs, the candidates and both together against blind ratings of 50
+   entries and picks one per dimension; `--holdout` then checks the choice once
+   on 40 other rated entries. Ratings live in the gitignored output directory;
+   a dimension without ratings must be rated blind first.
+4. `dimension_pairs_migration.py <export> --sets <module> --add ... --replace ...
+   --name <migration> --comment ...` writes the migration (add = keep the
+   served pairs, replace = candidates only, with a down migration restoring the
+   served ones). It refuses any sentence matching the private blocklist in the
+   output directory, so names and details from real entries never reach the
+   repository.
+5. Deploy: the API applies the migration, the worker embeds the pairs and
+   rebuilds the axes. A dimension is withdrawn from the API until its axis
+   matches its pairs again (a few minutes).
+
 ## Hosted titles and summaries
 
 After grouping, run `bash run-hosted-descriptions.sh <user-uuid>` on the VM.

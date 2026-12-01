@@ -1,0 +1,240 @@
+"""Synthetic French pairs for twelve exploratory writing dimensions, round 5.
+
+No private text: generic names and situations (dimension_pairs_migration.py
+refuses any sentence matching the private blocklist). 16 build and 6
+validation pairs per dimension. Lessons of round 4 applied:
+  - vary the neutral side (fact, analysis, other mild state, plan, object,
+    person only in passing...) so the axis keeps the quality alone;
+  - mix short, long and list pairs; implicit pairs only where they held up;
+  - topic dimensions keep the served design (same form, other subject).
+
+enthusiasm, tension, work and friends_social reuse the round-3b variety pairs
+(pair_variety_seeds.py); planning reuses its varied-neutral pairs.
+"""
+
+from pair_variety_seeds import PAIRS as VARIETY, PLANNING_VARIED
+
+
+def split(d, build, validation):
+    """Build/validation from the variety pools: {style: count} each, disjoint."""
+    out = {"build": [], "validation": []}
+    for style, n in build.items():
+        out["build"] += VARIETY[d][style][:n]
+    for style, n in validation.items():
+        start = build.get(style, 0)
+        out["validation"] += VARIETY[d][style][start:start + n]
+    return out
+
+
+PAIRS = {
+    "planning": {"build": PLANNING_VARIED, "validation": [
+        ("Demain : passer à la banque, puis récupérer le colis avant 18h.", "La banque du quartier a de nouveaux horaires depuis lundi."),
+        ("Plan de la semaine : lundi rapport, mercredi réunion, vendredi bilan.", "Cette semaine m'a paru interminable, je suis épuisé."),
+        ("- [ ] appeler le plombier\n- [ ] commander les tuiles", "Le plombier est un ancien camarade de lycée, toujours aussi bavard."),
+        ("Pour le week-end : d'abord la randonnée, ensuite le pique-nique, retour avant la nuit.", "Le week-end dernier, la randonnée nous a menés jusqu'au lac."),
+        ("Il faut que je prépare le dossier ce soir et que je l'envoie demain matin.", "Ce dossier me rend nerveux, j'ai peur qu'il soit refusé."),
+        ("Objectifs du mois : finir le livre, reprendre la natation, dormir plus.", "Ce livre est d'une beauté rare, chaque page me touche."),
+    ]},
+    "list_notes": {"build": [
+        ("- fatigué\n- dispute avec Léa\n- envie de rien", "Je suis fatigué ce soir ; je me suis disputé avec Léa et je n'ai envie de rien."),
+        ("Lecture : ch. 3 → l'auteur oppose plan et improvisation ; exemples : chantier, cuisine.", "Dans le troisième chapitre, l'auteur oppose le plan à l'improvisation, en prenant l'exemple d'un chantier puis celui d'une cuisine."),
+        ("Rome J2 : Colisée. Pâtes. Pluie. Retour 23h.", "Deuxième jour à Rome : nous avons visité le Colisée, mangé des pâtes sous la pluie et nous sommes rentrés vers vingt-trois heures."),
+        ("1. réserver hôtel\n2. assurance\n3. passeport", "Avant de partir, il faut que je réserve l'hôtel, que je prenne une assurance et que je vérifie mon passeport."),
+        ("Recette : 200 g farine, 2 œufs, 1/2 l lait. Repos 1h.", "Pour la pâte, je mélange deux cents grammes de farine avec deux œufs et un demi-litre de lait, puis je la laisse reposer une heure."),
+        ("Réunion → budget ok ; recrutement : 2 postes ; prochaine date : 12/03.", "Pendant la réunion, nous avons validé le budget, décidé d'ouvrir deux postes et fixé la prochaine rencontre au douze mars."),
+        ("Idées :\n* un club de lecture\n* un potager partagé\n* une fête de rue", "J'ai pensé qu'on pourrait lancer un club de lecture dans le quartier, peut-être aussi un potager partagé, et pourquoi pas une fête de rue au printemps."),
+        ("Sport : footing 8 km, 42 min. Genou ok.", "Ce matin je suis allé courir huit kilomètres en quarante-deux minutes, et mon genou ne m'a pas fait mal."),
+        ("Bilan semaine\n- lundi : rapport fini\n- mardi : malade\n- mercredi : télétravail, 3 réunions\n- jeudi : dîner chez Paul\n- vendredi : rien fait\nÀ retenir : dormir plus, moins d'écran.",
+         "Cette semaine a été inégale. Lundi j'ai fini le rapport, mais mardi j'étais malade. Mercredi, en télétravail, j'ai enchaîné trois réunions, puis jeudi soir nous avons dîné chez Paul. Vendredi, je n'ai rien fait du tout. Ce que j'en retiens, c'est qu'il faudrait que je dorme davantage et que je passe moins de temps devant les écrans."),
+        ("Notes entretien Mme B. :\n- 20 ans dans la boîte\n- aime l'autonomie\n- critique les process\n- « on remplit des cases »\n→ relancer sur la formation",
+         "Mme B. travaille dans l'entreprise depuis vingt ans. Pendant l'entretien, elle m'a dit qu'elle aimait son autonomie, mais elle a beaucoup critiqué les procédures, qui selon elle consistent surtout à remplir des cases. Il faudra que je la relance sur la question de la formation."),
+        ("Humeur : 3/10. Sommeil : 5h. Café : 4.", "Je me sens plutôt mal aujourd'hui ; j'ai dormi cinq heures et j'en suis déjà à mon quatrième café."),
+        ("À acheter : ampoules, vis, colle.", "Il faudra que je pense à acheter des ampoules, des vis et un tube de colle en passant au magasin."),
+        ("Questions :\n- pourquoi ce choix ?\n- quelles alternatives ?\n- quel coût ?", "Je me demande pourquoi ils ont fait ce choix, quelles autres options ils avaient envisagées et ce que tout cela va coûter."),
+        ("Concert : génial. Son : moyen. Retour : galère.", "Le concert était génial, même si le son était moyen, mais le retour a été une vraie galère."),
+        ("Bug paiement → cause : délai API dépassé ; correctif : relance x3.", "Le bug du paiement venait d'un délai dépassé dans l'appel à l'API ; je l'ai corrigé en relançant la requête jusqu'à trois fois."),
+        ("Lu : 40 p. Annoté : 12 passages. Résumé : à faire.", "J'ai lu une quarantaine de pages, annoté une douzaine de passages, mais je n'ai pas encore écrit le résumé."),
+    ], "validation": [
+        ("- pain\n- fromage\n- vin", "Il faut que je prenne du pain, du fromage et une bouteille de vin."),
+        ("Visite médecin : tension ok, prise de sang dans 1 mois.", "Chez le médecin, la tension était normale, et je dois faire une prise de sang dans un mois."),
+        ("Projet :\n1. maquette\n2. tests\n3. lancement", "Pour le projet, on commence par la maquette, puis on fait des tests avant le lancement."),
+        ("Week-end : vélo, marché, sieste.", "Ce week-end, j'ai fait du vélo, je suis allé au marché et j'ai fait une longue sieste."),
+        ("Ressenti : soulagé, un peu vide.", "Je me sens soulagé, mais aussi un peu vide."),
+        ("Plan exposé : intro / 3 parties / conclusion.", "Mon exposé comportera une introduction, trois parties et une conclusion."),
+    ]},
+    "enthusiasm": split("enthusiasm", {"short": 6, "long": 5, "list": 5}, {"short": 2, "long": 2, "list": 2}),
+    "tension": split("tension", {"short": 5, "long": 6, "list": 3, "implicit": 2}, {"short": 2, "long": 2, "list": 1, "implicit": 1}),
+    "work": split("work", {"short": 5, "long": 5, "list": 3, "implicit": 3}, {"short": 2, "long": 2, "list": 1, "implicit": 1}),
+    "friends_social": split("friends_social", {"short": 5, "long": 5, "list": 3, "implicit": 3}, {"short": 2, "long": 2, "list": 1, "implicit": 1}),
+    "valence": {"build": [
+        ("Bonne journée au travail, les choses avancent et l'équipe est sympa.", "Journée pénible au travail, rien n'avance et l'ambiance est lourde."),
+        ("Je me sens bien ces temps-ci, léger.", "Je me sens mal ces temps-ci, lourd."),
+        ("Week-end reposant, j'ai rechargé les batteries.", "Week-end épuisant, je suis vidé."),
+        ("Le rendez-vous chez le médecin m'a rassuré, tout va bien.", "Le rendez-vous chez le médecin m'a inquiété, il faut d'autres examens."),
+        ("Soirée chouette avec les voisins, on a bien ri.", "Soirée ratée avec les voisins, on s'est ennuyés."),
+        ("Le soleil est revenu et avec lui mon envie de sortir.", "La grisaille continue et j'ai envie de rester sous la couette."),
+        ("Petite victoire : le dossier est accepté, je suis ravi.", "Petite déception : le dossier est refusé, je suis abattu."),
+        ("J'aime cette période de ma vie, tout s'emboîte.", "Je déteste cette période de ma vie, tout se défait."),
+        ("Journée de randonnée. On est partis tôt, l'air était frais, la lumière magnifique sur les crêtes. Au sommet on a pique-niqué en riant, et la descente s'est faite en chantant. Je rentre fatigué mais heureux, avec l'impression d'avoir respiré pour toute la semaine.",
+         "Journée de randonnée. On est partis tôt, l'air était glacial, le brouillard cachait les crêtes. Au sommet on a mangé en silence, et la descente a été longue et pénible. Je rentre fatigué et maussade, avec l'impression d'avoir perdu ma journée."),
+        ("Rentrée au bureau après les vacances. Plaisir de retrouver les collègues, de nouveaux projets intéressants, et une énergie que je n'avais pas avant l'été. Je sens que cette année va être bonne.",
+         "Rentrée au bureau après les vacances. Les mêmes problèmes qu'avant l'été, des projets sans intérêt, et une fatigue qui revient dès le premier jour. Je sens que cette année va être longue."),
+        ("Dimanche à la maison. J'ai cuisiné tranquillement, écouté de la musique, lu au soleil. Une journée simple et douce, exactement ce qu'il me fallait.",
+         "Dimanche à la maison. J'ai tourné en rond, rien ne me tentait, même la musique m'agaçait. Une journée vide et triste, je n'avais goût à rien."),
+        ("Bilan du jour :\n- bien dormi\n- bon café\n- bonne nouvelle au boulot :)", "Bilan du jour :\n- mal dormi\n- café raté\n- mauvaise nouvelle au boulot :("),
+        ("Humeur : au top\nÉnergie : pleine", "Humeur : au plus bas\nÉnergie : à plat"),
+        ("J'ai mis la musique à fond en cuisinant et j'ai dansé dans la cuisine.", "J'ai laissé la vaisselle s'empiler et je suis resté assis dans le noir."),
+        ("J'ai répondu à tous les messages avec des points d'exclamation.", "Je n'ai répondu à aucun message, je n'avais pas la force."),
+        ("Vivement demain !", "J'appréhende demain."),
+    ], "validation": [
+        ("Super séance de sport, je me sens en forme.", "Séance de sport laborieuse, je me sens à plat."),
+        ("Le dîner de famille était joyeux.", "Le dîner de famille était morose."),
+        ("- temps : soleil\n- moral : excellent", "- temps : pluie\n- moral : en berne"),
+        ("Je suis content de mon travail cette semaine.", "Je suis déçu de mon travail cette semaine."),
+        ("Belle surprise ce matin, un ami est passé à l'improviste.", "Mauvaise surprise ce matin, la chaudière est en panne."),
+        ("J'ai le sourire en écrivant ces lignes.", "J'ai la gorge serrée en écrivant ces lignes."),
+    ]},
+    "humor": {"build": [
+        ("Le réveil a sonné, j'ai négocié cinq minutes, il en a cédé quarante.", "Le réveil a sonné et je me suis rendormi quarante minutes."),
+        ("Ma plante verte a fait une dépression, je crois que je suis un parent toxique.", "Ma plante verte perd ses feuilles, je dois l'arroser moins."),
+        ("Bon, j'ai couru, enfin, disons que j'ai trottiné avec dignité.", "J'ai couru, mais lentement, mon genou me faisait mal."),
+        ("Ma cuisine ressemble à une scène de crime, la victime : un gâteau au chocolat.", "Ma cuisine est en désordre après la préparation du gâteau au chocolat."),
+        ("J'ai trouvé la solution à tous mes problèmes : la sieste. J'attends le prix Nobel.", "J'ai fait une sieste, ça m'a fait du bien."),
+        ("Le GPS m'a fait faire trois fois le tour du rond-point, on est maintenant très proches.", "Le GPS s'est trompé et j'ai tourné trois fois autour du rond-point, j'étais agacé."),
+        ("Réunion de deux heures pour décider de la date de la prochaine réunion. Grand moment de productivité.", "Réunion de deux heures pour décider de la date de la prochaine réunion, c'était trop long."),
+        ("Mon chat m'a regardé avec un mépris que même mon ancien patron n'atteignait pas.", "Mon chat m'a regardé longuement quand je suis rentré."),
+        ("Grande opération montage de meuble. La notice promettait trente minutes ; trois heures plus tard, il me restait six vis, deux planches mystère et un profond respect pour les ingénieurs suédois. L'étagère tient debout, à condition de ne rien poser dessus. Victoire.",
+         "Grande opération montage de meuble. La notice annonçait trente minutes ; il m'a fallu trois heures, et il me restait six vis et deux planches dont je ne connais pas l'usage. L'étagère est montée mais elle est un peu instable. Il faudra la fixer au mur."),
+        ("Premier cours de salsa. J'avais la grâce d'un frigo qu'on déménage, et ma partenaire a eu le courage de ne pas fuir. À la fin, le prof m'a dit que j'avais « beaucoup d'énergie », ce qui est je crois une façon polie de dire danger public.",
+         "Premier cours de salsa. J'avais du mal à suivre les pas, et ma partenaire a été patiente. À la fin, le prof m'a dit que j'avais beaucoup d'énergie et qu'il fallait surtout travailler le rythme. Je reviendrai la semaine prochaine."),
+        ("Journée administrative : quatre formulaires, deux files d'attente, et un fonctionnaire qui m'a demandé un justificatif prouvant que j'existe. J'ai proposé de me pincer devant lui, ça n'a pas suffi.",
+         "Journée administrative : quatre formulaires, deux files d'attente, et un fonctionnaire qui m'a demandé un justificatif d'identité supplémentaire. Je dois revenir la semaine prochaine."),
+        ("Bilan du week-end :\n- sport : 0\n- siestes : 4\n- regrets : aucun", "Bilan du week-end :\n- pas de sport\n- beaucoup de repos\n- un peu de ménage"),
+        ("Résolutions :\n1. me lever tôt (lol)\n2. manger sainement (re-lol)", "Résolutions :\n1. me lever tôt\n2. manger sainement"),
+        ("J'ai mis mon pull à l'envers toute la journée : c'est une tendance, je lance la mode.", "J'ai mis mon pull à l'envers toute la journée sans m'en rendre compte, c'est gênant."),
+        ("Il pleut, évidemment, j'avais lavé la voiture : je devrais louer mes services aux agriculteurs.", "Il pleut, juste après que j'ai lavé la voiture, c'est dommage."),
+        ("Mon cerveau a fermé boutique à 16h, réouverture prévue demain, peut-être.", "J'étais trop fatigué pour travailler après 16h."),
+    ], "validation": [
+        ("J'ai voulu faire du pain, j'ai obtenu une arme contondante.", "J'ai voulu faire du pain, il est trop dur."),
+        ("Mon téléphone et moi, c'est fini : il ne répond plus, je ne le supporte plus.", "Mon téléphone ne répond plus, je dois le faire réparer."),
+        ("Le chef a dit « petite réunion rapide », je vous écris depuis la troisième heure.", "La réunion devait être rapide mais elle a duré trois heures."),
+        ("- motivation : en grève\n- café : en heures sup", "- peu motivé\n- beaucoup de café"),
+        ("Les voisins font des travaux, j'ai désormais un réveil-perceuse gratuit à 7h.", "Les voisins font des travaux à partir de 7h."),
+        ("J'ai rangé mon bureau, j'ai retrouvé des objets d'une civilisation disparue.", "J'ai rangé mon bureau, il y avait beaucoup de choses anciennes."),
+    ]},
+    "curiosity": {"build": [
+        ("Je me demande comment les oiseaux migrateurs s'orientent, je vais chercher ce soir.", "Les oiseaux migrateurs passent au-dessus de chez nous en octobre."),
+        ("Ce documentaire sur les champignons m'a fasciné, je veux tout savoir sur le mycélium.", "J'ai regardé un documentaire sur les champignons, c'était un peu long."),
+        ("J'ai envie de comprendre comment marche un compilateur, de l'intérieur.", "Le compilateur a mis dix minutes à finir."),
+        ("Quelle question passionnante : pourquoi certaines langues n'ont pas de futur ?", "Je m'inquiète : est-ce que mon dossier sera accepté à temps ?"),
+        ("En visitant le musée, j'ai noté dix noms d'artistes à explorer.", "J'ai visité le musée, puis j'ai pris un café en face."),
+        ("Je creuse l'histoire de mon quartier, chaque archive ouvre une nouvelle piste.", "Mon quartier a été construit dans les années trente."),
+        ("J'ai découvert la permaculture et j'ai dévoré trois articles d'affilée.", "J'ai lu un article sur la permaculture pendant la pause."),
+        ("Ça m'intrigue : pourquoi cette idée marche en théorie et pas sur le terrain ? Je veux creuser.", "Cette idée marche en théorie mais pas sur le terrain, tant pis."),
+        ("Soirée passée à suivre un fil sur l'histoire des cartes marines. Je suis parti d'une question simple — comment mesurait-on la longitude ? — et je me suis retrouvé à lire sur les horloges de marine, les concours du XVIIIe siècle, les rivalités entre astronomes et horlogers. J'ai encore dix onglets ouverts et une envie folle de continuer demain.",
+         "Soirée tranquille. J'ai rangé les cartes marines de mon grand-père dans une pochette, puis j'ai regardé un film et répondu à quelques messages. J'ai encore dix onglets ouverts sur l'ordinateur, il faudrait que je fasse du tri un de ces jours."),
+        ("Au cours de céramique, la prof a parlé des émaux et des réactions chimiques pendant la cuisson. J'ai posé plein de questions : pourquoi le cuivre donne-t-il du vert ou du rouge selon l'oxygène ? Je suis rentré avec une liste de livres à lire et des essais à faire.",
+         "Au cours de céramique, la prof a distribué les émaux et on a mis nos pièces à cuire. J'ai nettoyé mon poste, rangé les outils et pris le bus de dix-neuf heures. Les pièces seront prêtes la semaine prochaine."),
+        ("Je me suis lancé dans l'astronomie. Hier soir, avec une appli, j'ai repéré Jupiter et ses lunes, et maintenant je veux comprendre comment on calcule leurs orbites, et pourquoi Galilée a tant dérangé. Tout m'intéresse.",
+         "Hier soir il faisait beau, on voyait Jupiter au-dessus des toits. Je suis resté un moment sur le balcon, puis je suis rentré me coucher parce que je travaillais tôt."),
+        ("À explorer :\n- histoire du café\n- comment volent les avions\n- la musique baroque", "À faire :\n- acheter du café\n- réserver l'avion\n- payer le cours de musique"),
+        ("Questions qui me trottent :\n- pourquoi rêve-t-on ?\n- d'où viennent les mots ?", "Questions pour le médecin :\n- dose du traitement ?\n- prochain rendez-vous ?"),
+        ("Trois heures à la bibliothèque à sauter d'un livre à l'autre, sans voir le temps passer.", "Trois heures à la bibliothèque à réviser le même chapitre."),
+        ("Je veux apprendre le japonais rien que pour comprendre comment fonctionnent les kanjis.", "Je dois apprendre l'anglais pour le travail."),
+        ("Cette conférence m'a ouvert l'appétit : j'ai envie de lire tout ce qu'a écrit l'intervenante.", "Cette conférence a duré deux heures, l'intervenante parlait vite."),
+    ], "validation": [
+        ("Je me suis passionné pour les fourmis, j'ai passé la soirée à lire sur leurs colonies.", "Il y a des fourmis dans la cuisine, j'ai acheté un produit."),
+        ("Ça m'intrigue, je veux comprendre comment ils ont construit ce pont.", "Le pont est fermé pour travaux jusqu'en juin."),
+        ("J'ai découvert un podcast d'histoire et je dévore les épisodes.", "Le podcast d'histoire sort un épisode le lundi."),
+        ("- creuser : la théorie des couleurs\n- lire : Goethe", "- peindre : le couloir\n- acheter : un rouleau"),
+        ("Je suis curieux de voir comment cette expérience va tourner, j'ai plein d'hypothèses.", "J'ai peur de voir comment cette histoire va tourner."),
+        ("Envie d'explorer cette ville, chaque ruelle m'appelle.", "J'ai traversé cette ville en voiture, sans m'arrêter."),
+    ]},
+    "abstract_ideas": {"build": [
+        ("Pour Leibniz, chaque monade reflète l'univers entier depuis son point de vue.", "J'ai acheté un livre de Leibniz d'occasion au marché."),
+        ("L'idée de Weber : la bureaucratie rationalise l'action jusqu'à l'enfermer.", "Le guichet de la préfecture fermait à midi, j'ai dû revenir."),
+        ("La théorie du don chez Mauss montre que donner crée une obligation de rendre.", "J'ai offert un livre à ma sœur pour son anniversaire."),
+        ("Si la valeur vient du travail, comment penser le travail des machines ?", "La machine à café du bureau est encore en panne."),
+        ("Foucault décrit le pouvoir comme diffus, exercé dans les pratiques quotidiennes.", "La conférence sur Foucault a lieu jeudi à 18h dans l'amphi B."),
+        ("Le concept d'affordance : l'objet suggère lui-même son usage.", "La poignée de la porte d'entrée est cassée depuis hier."),
+        ("Chez Hannah Arendt, travailler, œuvrer et agir sont trois activités distinctes.", "Aujourd'hui j'ai travaillé, bricolé un peu, puis vu des amis."),
+        ("L'économie de l'attention suppose que l'attention est une ressource rare.", "Je n'arrive pas à rester concentré, je regarde mon téléphone sans arrêt."),
+        ("Lecture du soir. L'auteur distingue deux formes de coordination : le plan, qui fixe à l'avance, et l'ajustement mutuel, qui se règle en situation. Sa thèse est que les organisations oscillent entre les deux sans jamais choisir. Je me demande si cette distinction tient encore quand les outils numériques rendent le plan modifiable en permanence.",
+         "Lecture du soir. Le livre est épais, la couverture un peu abîmée, et j'ai lu une trentaine de pages dans mon lit avant de m'endormir. Je l'ai emprunté à la bibliothèque du quartier ; il faudra le rendre dans trois semaines. Demain je le prendrai dans le train."),
+        ("Discussion théorique avec un ami : la technique est-elle neutre ? Lui pense qu'un outil ne fait que prolonger une intention ; moi je défends, avec Ellul, que la technique impose sa propre logique d'efficacité et transforme les fins elles-mêmes.",
+         "Discussion avec un ami : est-ce qu'on change de téléphone ? Lui garde le sien depuis six ans ; moi j'hésite parce que la batterie ne tient plus la journée et que l'écran est fissuré. On a comparé les prix en terrasse."),
+        ("Notes sur Bachelard : la connaissance scientifique progresse en rompant avec l'expérience première. L'obstacle épistémologique, c'est l'intuition qui empêche de voir le problème.",
+         "Notes sur la sortie scolaire : départ à 8h, pique-nique au parc, retour à 16h. Penser aux autorisations parentales et aux bouteilles d'eau."),
+        ("Concepts clés :\n- aliénation\n- réification\n- valeur d'usage / d'échange", "Courses :\n- lessive\n- éponges\n- sacs poubelle"),
+        ("Thèse : le marché ne s'autorégule pas (Polanyi).\nArgument : il a fallu l'État pour le créer.", "Marché du dimanche : fermé ce week-end.\nRaison : travaux sur la place."),
+        ("Le paradoxe de Fermi : si la vie est probable, pourquoi ce silence ?", "Ce soir le ciel est dégagé, on voit bien les étoiles."),
+        ("Je relis Spinoza : la liberté n'est pas l'absence de causes, mais leur compréhension.", "Je relis mes mails : rien d'urgent, sauf la facture d'électricité."),
+        ("Selon Bourdieu, le capital culturel se transmet surtout par la famille.", "Ma famille se retrouve chez mes grands-parents chaque été."),
+    ], "validation": [
+        ("Pour Durkheim, le fait social s'impose de l'extérieur à l'individu.", "Il pleut depuis ce matin, j'ai pris mon parapluie."),
+        ("La théorie des jeux formalise les choix stratégiques entre acteurs.", "On a joué aux cartes jusqu'à minuit chez mes cousins."),
+        ("Le concept de résilience vient de la physique des matériaux.", "Le matériel de camping est rangé dans la cave."),
+        ("- notion : externalité\n- exemple : pollution\n- limite : mesure", "- rendez-vous : dentiste\n- heure : 10h\n- adresse : rue Haute"),
+        ("L'auteur soutient que le langage précède la pensée.", "L'auteur dédicace son livre samedi à la librairie."),
+        ("Selon Rousseau, l'homme naît bon et la société le corrompt.", "Mon neveu est né en mars, il dort enfin la nuit."),
+    ]},
+    "relational": {"build": [
+        ("Ma sœur m'a confié ses doutes sur son couple, on a parlé jusqu'à minuit.", "J'ai lu un article sur les doutes en couple jusqu'à minuit."),
+        ("Je sens que mon ami s'éloigne, il répond de moins en moins à mes messages.", "Je sens que mon téléphone ralentit, il répond de moins en moins vite."),
+        ("Mon père m'a dit qu'il était fier de moi, ça m'a bouleversé.", "Mon père m'a dit qu'il passerait déposer la perceuse samedi."),
+        ("Avec mes colocataires, on a appris à se faire confiance, on est devenus une petite famille.", "Avec mes colocataires, on partage le loyer et les courses."),
+        ("Je me demande ce que ma grand-mère ressent depuis qu'elle vit seule.", "Je me demande ce que coûte un abonnement de train à l'année."),
+        ("Léon m'a beaucoup aidé cette semaine, je veux lui montrer que je tiens à lui.", "- appeler Léon pour la clé\n- poster le colis"),
+        ("Mon frère et moi, on ne sait plus se parler sans se blesser.", "Mon frère et moi, on a repeint la cuisine ce week-end."),
+        ("Elle m'a raconté son enfance, j'ai l'impression de mieux la comprendre maintenant.", "Elle m'a prêté son vélo pour aller au marché."),
+        ("Dîner chez mes parents. Ma mère a parlé longtemps de sa retraite et de sa peur de s'ennuyer ; mon père l'écoutait sans rien dire, et j'ai compris qu'ils traversaient quelque chose ensemble. Après le repas, j'ai pris ma mère dans mes bras. Je me rends compte que je les connais mal en tant que couple.",
+         "Dîner chez mes parents. Au menu, une soupe de potiron, un rôti et une tarte aux pommes. Ensuite j'ai réparé l'imprimante du salon, vérifié la box internet et rapporté les bocaux vides. Je suis rentré en bus vers vingt-deux heures."),
+        ("Avec Nora, c'est compliqué en ce moment. Elle me reproche de ne pas être assez présent, et je crois qu'elle a raison. On a passé la soirée à parler de ce qu'on attend l'un de l'autre, de nos peurs, de nos familles. Je sens que notre relation est en train de changer.",
+         "Soirée seul à la maison. J'ai trié les papiers administratifs, payé deux factures et fait une liste de courses. Ensuite j'ai regardé un documentaire sur l'architecture des années soixante. Je me suis couché tôt."),
+        ("Au travail, la nouvelle collègue est arrivée. Je l'ai sentie intimidée, alors je l'ai invitée à déjeuner. Elle m'a parlé de son ancien poste, de son fils, de ses inquiétudes. J'aime ces moments où une relation commence.",
+         "Au travail, le nouveau logiciel est arrivé. Je l'ai installé sur mon poste, configuré les accès et testé les exports. La documentation est longue mais claire. On l'utilisera pour la clôture du mois."),
+        ("Ce qui compte pour moi :\n- ma sœur\n- les amis de lycée\n- mon grand-père", "Ce qui reste à faire :\n- le jardin\n- les impôts\n- le garage"),
+        ("Avec Paul :\n- il m'a soutenu\n- je lui dois une explication\n- on se voit dimanche", "Avec la voiture :\n- vidange faite\n- pneus à changer\n- contrôle dimanche"),
+        ("On s'est regardés et on a éclaté de rire, comme quand on avait dix ans.", "On a regardé la météo et on a pris les parapluies."),
+        ("J'ai écrit à mon ancienne prof pour la remercier, elle a compté pour moi.", "J'ai écrit à la mairie pour demander un formulaire."),
+        ("Je m'inquiète pour mon ami, il a l'air perdu depuis sa rupture.", "Je m'inquiète pour mon dossier, il a l'air perdu depuis lundi."),
+    ], "validation": [
+        ("Ma mère et moi, on s'est enfin parlé franchement.", "Ma mère et moi, on a fait les courses."),
+        ("Mon ami d'enfance m'a manqué, on s'est appelés deux heures.", "Mon abonnement m'a coûté cher, j'ai appelé le service client."),
+        ("Je sens une vraie complicité avec ma nouvelle voisine.", "Je sens une vraie différence avec mon nouveau matelas."),
+        ("- Lou : la soutenir cette semaine\n- Max : lui pardonner ?", "- Lou : rendre le livre\n- Max : clé du local"),
+        ("Les enfants de ma sœur m'adorent, et moi aussi je m'attache.", "Les enfants de ma sœur passent le week-end à la campagne."),
+        ("Je crois que je l'ai blessé sans le vouloir, il faut que je m'excuse.", "Je crois que j'ai oublié mon parapluie au bureau."),
+    ]},
+    "tech": {"build": [
+        ("J'ai passé la matinée à déboguer une fuite mémoire dans le serveur.", "J'ai passé la matinée à chercher une fuite d'eau sous l'évier."),
+        ("La migration de la base de données a pris deux heures.", "Le déménagement des meubles a pris deux heures."),
+        ("J'ai écrit un script Python pour trier les fichiers.", "J'ai écrit une lettre à la main pour remercier ma tante."),
+        ("Le front React plante quand l'utilisateur change d'onglet.", "La vieille voiture cale quand on change de vitesse."),
+        ("J'ai lu la doc de Kubernetes pour comprendre les pods.", "J'ai lu le guide de jardinage pour comprendre les semis."),
+        ("Revue de code avec l'équipe : trop de fonctions imbriquées.", "Répétition avec la chorale : trop de voix qui se chevauchent."),
+        ("J'apprends Rust le soir, le système de types est exigeant.", "J'apprends le piano le soir, le solfège est exigeant."),
+        ("Le serveur est tombé à cause d'un certificat expiré.", "La fête est tombée à l'eau à cause d'une salle non réservée."),
+        ("Journée entière sur l'appli mobile. Le matin j'ai branché l'authentification sur l'API, puis réglé un problème de cache qui affichait d'anciennes données. L'après-midi, tests sur deux téléphones, et un bug d'affichage sur Android que je n'ai pas encore compris. Le soir j'ai poussé le code et ouvert trois tickets.",
+         "Journée entière dans le jardin. Le matin j'ai branché le tuyau sur le récupérateur d'eau, puis réglé la tondeuse qui calait. L'après-midi, plantations dans deux bacs, et un problème de pucerons sur les rosiers que je n'ai pas encore compris. Le soir j'ai rangé les outils et noté trois choses à acheter."),
+        ("Je réfléchis à l'architecture du projet : séparer le stockage des fichiers de la base relationnelle, garder un historique des versions, et exposer une API simple. Les index devront suivre les requêtes les plus fréquentes.",
+         "Je réfléchis à l'aménagement du salon : séparer le coin lecture de l'espace repas, garder les vieux meubles de famille, et ouvrir sur le balcon. Les lampes devront suivre les endroits où l'on s'assoit le plus."),
+        ("Atelier de programmation ce soir : on a codé une petite table de hachage en C, avec gestion des collisions. Ensuite discussion sur les pointeurs et la mémoire, assez technique mais passionnant.",
+         "Atelier cuisine ce soir : on a préparé une pâte feuilletée, avec beaucoup de pliages. Ensuite discussion sur les levures et la fermentation, assez technique mais passionnant."),
+        ("- corriger le bug de connexion\n- écrire les tests\n- déployer la v2", "- réparer la chasse d'eau\n- repeindre le volet\n- changer l'ampoule"),
+        ("Stack : Postgres, Rust, React.", "Menu : soupe, gratin, tarte."),
+        ("Le terminal affichait encore des erreurs en rouge à minuit.", "Le ciel affichait encore des reflets rouges à minuit."),
+        ("J'ai configuré le pipeline d'intégration continue.", "J'ai configuré le nouveau radiateur du salon."),
+        ("Un modèle de langage m'aide à générer les tests unitaires.", "Un ami m'aide à préparer le repas de dimanche."),
+    ], "validation": [
+        ("Le site renvoie une erreur 500 depuis ce matin.", "Le magasin est fermé depuis ce matin."),
+        ("J'ai optimisé la requête, elle passe de 3 s à 40 ms.", "J'ai optimisé mon trajet, il passe de 40 à 25 minutes."),
+        ("- refacto des routes\n- logs\n- monitoring", "- courses\n- lessive\n- repassage"),
+        ("J'ai cloné le dépôt et lancé la compilation.", "J'ai sorti la pâte et lancé la cuisson."),
+        ("Les notifications push ne partent pas sur iPhone.", "Les cartes postales ne sont pas arrivées en Italie."),
+        ("Cours en ligne sur les bases de données distribuées.", "Cours en ligne sur l'histoire de l'art italien."),
+    ]},
+}
+
+assert all(len(p["build"]) == 16 and len(p["validation"]) == 6 for p in PAIRS.values()), \
+    {d: (len(p["build"]), len(p["validation"])) for d, p in PAIRS.items()}
