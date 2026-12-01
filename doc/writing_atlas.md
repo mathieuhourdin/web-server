@@ -230,7 +230,8 @@ the stored vector.
   "method": "contrastive-direction/v1",
   "dimensions": [
     { "id": "insight", "label": "Insight", "family": "cognition", "tags": ["reflection"],
-      "kind": "unipolar", "tier": "validated", "display": "detail",
+      "kind": "unipolar", "low_label": null, "high_label": null,
+      "tier": "validated", "display": "detail",
       "axis_version": "1d3678670f13", "raw": 0.112, "reference_scaled": 0.72, "percentile": 85 }
   ],
   "draft_embedding": { "status": "ready", "embedded_at": "…", "stale": false }
@@ -242,6 +243,10 @@ the stored vector.
 - `reference_scaled`: 0 ≈ reads like the neutral reference sentences, 1 ≈
   like the clear ones; values outside 0–1 are possible. For a `bipolar`
   dimension, 0 is pole B and 1 pole A (e.g. self-criticism ↔ self-compassion).
+- `low_label` / `high_label` (bipolar only, null otherwise) name pole B (the
+  side scoring 0) and pole A (scoring 1), e.g. "Low mood" / "Upbeat mood":
+  draw the scale with `low_label` on the left. A middle score can mean a mix
+  of both poles or neither; the percentile is easier to read than the value.
 - `percentile` (0–100): share of the author's other finalized traces scoring
   lower on that dimension. Null with fewer than 10 of them, or without
   pgvector. Easiest to read when many dimensions are shown.

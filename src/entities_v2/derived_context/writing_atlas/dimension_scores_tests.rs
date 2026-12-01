@@ -64,7 +64,7 @@ struct PairRow {
 }
 
 /// Quality of dimension at position p lives on basis p; each pair has its own
-/// topic basis (100+, wrapping). Accomplishment's clear sentences also carry the
+/// topic basis (100+, wrapping; the last basis stays free for an unrelated topic). Accomplishment's clear sentences also carry the
 /// emotional load (basis 1), which orthogonalization must remove.
 fn embed_all_pairs(conn: &mut PgConnection) {
     let pairs: Vec<PairRow> = diesel::sql_query(
@@ -76,7 +76,7 @@ fn embed_all_pairs(conn: &mut PgConnection) {
     .unwrap();
     for (n, pair) in pairs.iter().enumerate() {
         // Topics wrap once there are more pairs than free coordinates.
-        let topic = 100 + n % (DIMENSIONS - 100);
+        let topic = 100 + n % (DIMENSIONS - 101);
         let quality = pair.dim_position as usize;
         let mut clear = vec![(topic, 1.0), (quality, 1.0)];
         if pair.dimension_id == "accomplishment" {
@@ -189,7 +189,7 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
     .bind::<SqlUuid, _>(trace)
     .bind::<SqlUuid, _>(owner)
     .bind::<Text, _>(MODEL_REVISION)
-    .bind::<Array<Float4>, _>(vector(&[(3, 1.0), (999, 1.0)])) // insight + an unrelated topic
+    .bind::<Array<Float4>, _>(vector(&[(3, 1.0), (DIMENSIONS - 1, 1.0)])) // insight + an unrelated topic
     .execute(&mut conn)
     .unwrap();
 
@@ -230,6 +230,17 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
         ("emotion", "bipolar")
     );
     assert!(valence.meta.tags.contains(&"valence".to_owned()));
+    assert_eq!(
+        (
+            valence.meta.low_label.as_deref(),
+            valence.meta.high_label.as_deref()
+        ),
+        (Some("Low mood"), Some("Upbeat mood"))
+    );
+    assert!(response.dimensions.iter().all(|d| {
+        (d.meta.kind == "bipolar") == d.meta.low_label.is_some()
+            && d.meta.low_label.is_some() == d.meta.high_label.is_some()
+    }));
     let insight = &response.dimensions[2];
     assert!(insight.raw > 0.6 && insight.raw < 0.71, "{insight:?}");
     assert!(insight.reference_scaled > 0.9, "{insight:?}");

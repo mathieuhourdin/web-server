@@ -52,7 +52,8 @@ const MAX_TOP: i64 = 50;
 
 /// Served axes: current sentences, oriented the right way.
 const SERVED_AXES_SQL: &str = "
-    SELECT d.id, d.label, d.family, d.tags, d.kind, d.status, d.display, d.description,
+    SELECT d.id, d.label, d.family, d.tags, d.kind, d.low_label, d.high_label,
+           d.status, d.display, d.description,
            a.axis, a.neutral_ref, a.clear_ref, a.pairs_hash
     FROM atlas_dimensions d
     JOIN atlas_dimension_axes a ON a.dimension_id = d.id AND a.model_revision = $1
@@ -131,6 +132,10 @@ struct AxisRow {
     tags: Vec<String>,
     #[diesel(sql_type = Text)]
     kind: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    low_label: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    high_label: Option<String>,
     #[diesel(sql_type = Text)]
     status: String,
     #[diesel(sql_type = Text)]
@@ -162,6 +167,8 @@ impl AxisRow {
             family: self.family.clone(),
             tags: self.tags.clone(),
             kind: self.kind.clone(),
+            low_label: self.low_label.clone(),
+            high_label: self.high_label.clone(),
             tier: tier(&self.status),
             display: self.display.clone(),
             axis_version: self.pairs_hash[..12].to_owned(),
@@ -218,6 +225,10 @@ struct DimensionMeta {
     /// Secondary tags.
     tags: Vec<String>,
     kind: String,
+    /// Bipolar only (null otherwise): the side scoring 0, drawn on the left.
+    low_label: Option<String>,
+    /// Bipolar only (null otherwise): the side scoring 1, drawn on the right.
+    high_label: Option<String>,
     /// "validated" (checked against blind ratings) or "exploratory".
     tier: &'static str,
     /// "preview" (compact views) or "detail".
