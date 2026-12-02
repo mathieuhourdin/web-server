@@ -258,7 +258,7 @@ fn load(conn: &mut PgConnection, owner: Uuid, sources: Sources) -> Result<Input,
     let context = diesel::sql_query(
         "SELECT (u.ai_features_enabled AND u.ai_features_enabled_by_admin
                  AND u.principal_type='HUMAN' AND u.is_platform_user) AS allows_ai,
-                a.snapshot - 'umap' AS snapshot
+                a.snapshot - 'umap' - 'centroids' AS snapshot
          FROM users u LEFT JOIN writing_atlases a ON a.user_id=u.id WHERE u.id=$1",
     )
     .bind::<SqlUuid, _>(owner)

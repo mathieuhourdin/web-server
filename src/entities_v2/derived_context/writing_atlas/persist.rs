@@ -8,9 +8,12 @@ use diesel::sql_types::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::model::{
-    AtlasDescription, AtlasDomain, AtlasResponse, AtlasSnapshot, FINE_GROUPING_REVISION,
-    FINE_GROUP_LABEL_REVISION, MAX_CLUSTER_TRACES, MODEL_REVISION,
+use super::{
+    affinities::Centroids,
+    model::{
+        AtlasDescription, AtlasDomain, AtlasResponse, AtlasSnapshot, FINE_GROUPING_REVISION,
+        FINE_GROUP_LABEL_REVISION, MAX_CLUSTER_TRACES, MODEL_REVISION,
+    },
 };
 use crate::entities_v2::error::{ErrorType, PpdcError};
 
@@ -44,7 +47,8 @@ pub(super) fn snapshot_for_read(
 ) -> Result<(AtlasSnapshot, String), PpdcError> {
     let row = diesel::sql_query(
         "SELECT a.generated_at, u.timezone,
-                CASE WHEN $2 THEN a.snapshot ELSE a.snapshot - 'umap' END AS snapshot
+                CASE WHEN $2 THEN a.snapshot - 'centroids'
+                     ELSE a.snapshot - 'umap' - 'centroids' END AS snapshot
          FROM writing_atlases a JOIN users u ON u.id = a.user_id
          WHERE a.user_id = $1 AND u.ai_features_enabled AND u.ai_features_enabled_by_admin
            AND u.principal_type = 'HUMAN' AND u.is_platform_user",
@@ -159,7 +163,7 @@ pub(super) struct ClusterInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body_excerpt: Option<String>,
     #[diesel(sql_type = Array<Float4>)]
-    embedding: Vec<f32>,
+    pub(super) embedding: Vec<f32>,
     #[diesel(sql_type = BigInt)]
     #[serde(skip)]
     pub total: i64,
@@ -167,7 +171,8 @@ pub(super) struct ClusterInput {
 
 pub(super) fn read(conn: &mut PgConnection, user_id: Uuid) -> Result<AtlasResponse, PpdcError> {
     let row = diesel::sql_query(
-        "SELECT a.generated_at, a.snapshot - 'umap' - 'ungrouped_trace_ids' - 'umap_attempted' AS snapshot
+        "SELECT a.generated_at,
+                a.snapshot - 'umap' - 'ungrouped_trace_ids' - 'umap_attempted' - 'centroids' AS snapshot
          FROM writing_atlases a JOIN users u ON u.id = a.user_id
          WHERE a.user_id = $1 AND u.ai_features_enabled AND u.ai_features_enabled_by_admin
            AND u.principal_type = 'HUMAN' AND u.is_platform_user",
@@ -475,6 +480,7 @@ pub(super) fn publish_snapshot(
     conn: &mut PgConnection,
     job: &Job,
     mut snapshot: AtlasSnapshot,
+    centroids: &Centroids,
 ) -> anyhow::Result<Option<DateTime<Utc>>> {
     #[derive(QueryableByName)]
     struct PublishedAt {
@@ -483,7 +489,7 @@ pub(super) fn publish_snapshot(
     }
     conn.transaction(|conn| {
         let previous = diesel::sql_query(
-            "SELECT generated_at, snapshot FROM writing_atlases
+            "SELECT generated_at, snapshot - 'centroids' AS snapshot FROM writing_atlases
              WHERE user_id = $1 AND enrollment_id = $2 AND revision = $3 FOR UPDATE",
         )
         .bind::<SqlUuid, _>(job.user_id)
@@ -497,6 +503,8 @@ pub(super) fn publish_snapshot(
         if let Some(previous) = previous.snapshot {
             snapshot.reuse_descriptions(serde_json::from_value(previous)?);
         }
+        let mut stored = snapshot.stored_value()?;
+        stored["centroids"] = serde_json::to_value(centroids)?;
         diesel::sql_query(
             "UPDATE writing_atlases
          SET snapshot = $4, generated_at = now(), dirty = false
@@ -506,7 +514,7 @@ pub(super) fn publish_snapshot(
         .bind::<SqlUuid, _>(job.user_id)
         .bind::<SqlUuid, _>(job.enrollment_id)
         .bind::<BigInt, _>(job.revision)
-        .bind::<Jsonb, _>(snapshot.stored_value()?)
+        .bind::<Jsonb, _>(stored)
         .get_result::<PublishedAt>(conn)
         .optional()
         .map(|row| row.map(|row| row.generated_at))

@@ -1,4 +1,5 @@
 mod activity;
+pub mod affinities;
 pub mod dimension_scores;
 mod dimensions;
 pub mod embedding_worker;

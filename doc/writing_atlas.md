@@ -203,6 +203,35 @@ vector. `embedded_at` is omitted until a vector exists. Candidates are still
 only finalized traces from the current Atlas; a draft is never a candidate.
 Finalized sources never include `draft_embedding`.
 - Unauthenticated: 401. Missing or not the author: 404. AI disabled: 403.
+
+## Closest groups or domains to a trace
+
+`GET /traces/:id/atlas_affinities?kind=group&limit=5`
+
+`kind` is required: `group` or `domain`. `limit` defaults to 5 and accepts
+1–10. This owner-only read ranks the selected kind in the current Atlas.
+
+```json
+{
+  "kind": "group",
+  "generated_at": "2026-11-29T18:52:22Z",
+  "items": [{"id": "g_01", "similarity": 0.81, "is_member": false}]
+}
+```
+
+`similarity` is cosine similarity to the mean of the members' embeddings in the
+original embedding space, not a probability or a distance on the 2D map. IDs
+are scoped to `generated_at`. `is_member` is actual snapshot membership, not
+inferred from the score. Drafts are never members and carry the same
+`draft_embedding` metadata as `GET /traces/:id/related`.
+
+No source vector, no published Atlas, or no groups/domains of the requested
+kind returns an empty `items` array. Without a published Atlas, `generated_at`
+is null. New snapshots keep centroids private; for older snapshots the server
+computes missing centroids in one batch from stored vectors, without writing
+to the database. A snapshot with missing member vectors or an outdated model
+can return 409 (`snapshot_refresh_pending`). No model is called and no vectors
+are returned. Authentication and AI restrictions match the related traces route.
 - Invalid limit: 400. If otherwise ready but the database lacks pgvector:
   503 with `details.code=related_traces_unavailable`.
 

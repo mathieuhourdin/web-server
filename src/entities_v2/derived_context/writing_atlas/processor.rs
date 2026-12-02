@@ -15,6 +15,7 @@ use tokio::{
 };
 
 use super::{
+    affinities::Centroids,
     model::{
         AtlasDescription, AtlasDomain, AtlasGroup, AtlasSnapshot, DomainGroupLink, UmapPoint,
         DIMENSIONS, MODEL_REVISION,
@@ -229,7 +230,11 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
             group_display_order,
             domains,
         };
-        if let Some(generated_at) = persist::publish_snapshot(conn, &job, snapshot)? {
+        let centroids = Centroids::build(
+            &snapshot,
+            inputs.iter().map(|row| (row.id, row.embedding.as_slice())),
+        );
+        if let Some(generated_at) = persist::publish_snapshot(conn, &job, snapshot, &centroids)? {
             published += 1;
             // Publish grouping first; an optional layout timeout never rolls it back.
             // If the remaining budget is too small, leave it pending for a fresh run.

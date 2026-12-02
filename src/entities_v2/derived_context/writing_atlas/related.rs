@@ -8,7 +8,8 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use diesel::{
     prelude::*,
     sql_types::{
-        Array, BigInt, Bool, Double, Jsonb, Nullable, Text, Timestamp, Timestamptz, Uuid as SqlUuid,
+        Array, BigInt, Bool, Double, Float4, Jsonb, Nullable, Text, Timestamp, Timestamptz,
+        Uuid as SqlUuid,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -36,13 +37,19 @@ pub struct RelatedQuery {
 }
 
 #[derive(QueryableByName)]
-struct Context {
+pub(super) struct SourceContext {
     #[diesel(sql_type = Bool)]
     allows_ai: bool,
     #[diesel(sql_type = Bool)]
     eligible_embedding: bool,
     #[diesel(sql_type = Nullable<Jsonb>)]
-    snapshot: Option<serde_json::Value>,
+    pub(super) snapshot: Option<serde_json::Value>,
+    #[diesel(sql_type = Nullable<Timestamptz>)]
+    pub(super) generated_at: Option<DateTime<Utc>>,
+    #[diesel(sql_type = Nullable<Jsonb>)]
+    pub(super) centroids: Option<serde_json::Value>,
+    #[diesel(sql_type = Nullable<Array<Float4>>)]
+    pub(super) query_vector: Option<Vec<f32>>,
     /// NULL for a non-draft source.
     #[diesel(sql_type = Nullable<Text>)]
     draft_status: Option<String>,
@@ -50,6 +57,16 @@ struct Context {
     draft_embedded_at: Option<DateTime<Utc>>,
     #[diesel(sql_type = Bool)]
     draft_stale: bool,
+}
+
+impl SourceContext {
+    pub(super) fn draft(&self) -> Option<DraftEmbedding> {
+        draft_embedding(
+            self.draft_status.as_deref(),
+            self.draft_embedded_at,
+            self.draft_stale,
+        )
+    }
 }
 
 /// How the private draft projection used as the query relates to the draft.
@@ -183,95 +200,127 @@ fn read(
     trace_id: Uuid,
     limit: i64,
 ) -> Result<(Vec<RelatedTrace>, Option<DraftEmbedding>), PpdcError> {
-    conn.build_transaction().repeatable_read().read_only().run(|conn| {
-        // Drafts: recheck eligibility on read, not only through the cleanup triggers.
-        let context = diesel::sql_query(
-            "SELECT (u.ai_features_enabled AND u.ai_features_enabled_by_admin
-                     AND u.principal_type = 'HUMAN' AND u.is_platform_user) AS allows_ai,
-                    EXISTS (
-                       SELECT 1 FROM writing_atlas_eligible_traces eligible
-                       JOIN trace_embeddings e ON e.trace_id = eligible.id AND e.user_id = eligible.user_id
-                       WHERE eligible.id = t.id AND eligible.user_id = t.user_id AND e.model_revision = $3
-                    ) OR (d.eligible AND s.embedding IS NOT NULL AND s.model_revision = $3) AS eligible_embedding,
-                    a.snapshot - 'umap' - 'umap_attempted' AS snapshot,
-                    CASE WHEN t.status <> 'DRAFT' THEN NULL
-                         WHEN d.eligible AND s.embedding IS NOT NULL AND s.model_revision = $3 THEN 'ready'
-                         WHEN d.eligible AND s.id IS NOT NULL THEN 'pending'
-                         ELSE 'ineligible' END AS draft_status,
-                    CASE WHEN d.eligible THEN s.embedded_at END AS draft_embedded_at,
-                    coalesce(d.eligible AND s.embedding IS NOT NULL
-                        AND (s.requested_hash IS DISTINCT FROM s.embedded_hash
-                             OR s.model_revision IS DISTINCT FROM $3), false) AS draft_stale
-             FROM traces t
-             JOIN users u ON u.id = t.user_id
-             LEFT JOIN writing_atlases a ON a.user_id = t.user_id
-             LEFT JOIN atlas_embedding_sources s ON s.draft_trace_id = t.id AND s.user_id = t.user_id
-             CROSS JOIN LATERAL (
-                 SELECT t.status = 'DRAFT'
-                     AND EXISTS (SELECT 1 FROM atlas_draft_embedding_input(t.id)) AS eligible
-             ) d
-             WHERE t.id = $2 AND t.user_id = $1",
-        )
-        .bind::<SqlUuid, _>(user_id)
-        .bind::<SqlUuid, _>(trace_id)
-        .bind::<Text, _>(MODEL_REVISION)
-        .get_result::<Context>(conn)
-        .optional()?
-        .ok_or_else(|| PpdcError::new(404, ErrorType::ApiError, "Trace not found".into()))?;
+    conn.build_transaction()
+        .repeatable_read()
+        .read_only()
+        .run(|conn| {
+            let context = read_source(conn, user_id, trace_id, None)?;
+            let draft = context.draft();
+            let Some(snapshot) = context.snapshot.filter(|_| context.eligible_embedding) else {
+                return Ok((Vec::new(), draft));
+            };
+            let snapshot: AtlasSnapshot = serde_json::from_value(snapshot)?;
+            let mut candidates = snapshot
+                .groups
+                .iter()
+                .flat_map(|g| g.trace_ids.iter().copied())
+                .chain(snapshot.ungrouped_trace_ids.iter().copied())
+                .collect::<Vec<_>>();
+            candidates.sort_unstable();
+            candidates.dedup();
+            // Older snapshots may have the ungrouped count but not their IDs yet.
+            if snapshot.model_revision != MODEL_REVISION
+                || candidates.len() != snapshot.included_trace_count
+                || candidates.len() > MAX_CLUSTER_TRACES as usize
+            {
+                return Ok((Vec::new(), draft));
+            }
+            candidates.retain(|id| *id != trace_id);
+            if candidates.is_empty() {
+                return Ok((Vec::new(), draft));
+            }
 
-        if !context.allows_ai {
-            return Err(PpdcError::new(403, ErrorType::ApiError, "AI features are disabled for this account".into()));
-        }
-        let draft = draft_embedding(
-            context.draft_status.as_deref(),
-            context.draft_embedded_at,
-            context.draft_stale,
-        );
-        let Some(snapshot) = context.snapshot.filter(|_| context.eligible_embedding) else {
-            return Ok((Vec::new(), draft));
-        };
-        let snapshot: AtlasSnapshot = serde_json::from_value(snapshot)?;
-        let mut candidates = snapshot.groups.iter().flat_map(|g| g.trace_ids.iter().copied())
-            .chain(snapshot.ungrouped_trace_ids.iter().copied()).collect::<Vec<_>>();
-        candidates.sort_unstable();
-        candidates.dedup();
-        // Older snapshots may have the ungrouped count but not their IDs yet.
-        if snapshot.model_revision != MODEL_REVISION
-            || candidates.len() != snapshot.included_trace_count
-            || candidates.len() > MAX_CLUSTER_TRACES as usize
-        {
-            return Ok((Vec::new(), draft));
-        }
-        candidates.retain(|id| *id != trace_id);
-        if candidates.is_empty() {
-            return Ok((Vec::new(), draft));
-        }
-
-        let capability = diesel::sql_query(
-            "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')
+            let capability = diesel::sql_query(
+                "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')
                     AND to_regtype('vector') IS NOT NULL AS enabled",
-        ).get_result::<VectorCapability>(conn)?;
-        if !capability.enabled {
-            return Err(PpdcError::new(503, ErrorType::ApiError, "Related traces are unavailable on this server".into())
+            )
+            .get_result::<VectorCapability>(conn)?;
+            if !capability.enabled {
+                return Err(PpdcError::new(
+                    503,
+                    ErrorType::ApiError,
+                    "Related traces are unavailable on this server".into(),
+                )
                 .with_details(json!({"code":"related_traces_unavailable"})));
-        }
+            }
 
-        let items = diesel::sql_query(NEIGHBORS_SQL)
-            .bind::<SqlUuid, _>(user_id)
-            .bind::<SqlUuid, _>(trace_id)
-            .bind::<Text, _>(MODEL_REVISION)
-            .bind::<Array<SqlUuid>, _>(candidates)
-            .bind::<BigInt, _>(limit)
-            .bind::<Double, _>(1.0 - MIN_SIMILARITY)
-            .load::<NeighborRow>(conn)?
-            .into_iter().map(|row| RelatedTrace {
-                trace_id: row.trace_id,
-                title: row.title,
-                finalized_at: row.finalized_at.and_utc(),
-                similarity: row.similarity,
-            }).collect();
-        Ok((items, draft))
-    })
+            let items = diesel::sql_query(NEIGHBORS_SQL)
+                .bind::<SqlUuid, _>(user_id)
+                .bind::<SqlUuid, _>(trace_id)
+                .bind::<Text, _>(MODEL_REVISION)
+                .bind::<Array<SqlUuid>, _>(candidates)
+                .bind::<BigInt, _>(limit)
+                .bind::<Double, _>(1.0 - MIN_SIMILARITY)
+                .load::<NeighborRow>(conn)?
+                .into_iter()
+                .map(|row| RelatedTrace {
+                    trace_id: row.trace_id,
+                    title: row.title,
+                    finalized_at: row.finalized_at.and_utc(),
+                    similarity: row.similarity,
+                })
+                .collect();
+            Ok((items, draft))
+        })
+}
+
+// Call inside a consistent read transaction. Drafts recheck eligibility, not
+// just the existence of a private projection. Affinities additionally request
+// their source vector and the centroids for the selected kind.
+pub(super) fn read_source(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    trace_id: Uuid,
+    centroid_kind: Option<&str>,
+) -> Result<SourceContext, PpdcError> {
+    let context = diesel::sql_query(
+        "SELECT (u.ai_features_enabled AND u.ai_features_enabled_by_admin
+                 AND u.principal_type = 'HUMAN' AND u.is_platform_user) AS allows_ai,
+                e.trace_id IS NOT NULL OR d.ready AS eligible_embedding,
+                a.generated_at, a.snapshot - 'umap' - 'umap_attempted' - 'centroids' AS snapshot,
+                a.snapshot->'centroids'->$4 AS centroids,
+                CASE WHEN $4 IS NOT NULL THEN CASE
+                    WHEN d.ready THEN s.embedding ELSE e.embedding END END AS query_vector,
+                CASE WHEN t.status <> 'DRAFT' THEN NULL
+                     WHEN d.ready THEN 'ready'
+                     WHEN d.eligible AND s.id IS NOT NULL THEN 'pending'
+                     ELSE 'ineligible' END AS draft_status,
+                CASE WHEN d.eligible THEN s.embedded_at END AS draft_embedded_at,
+                coalesce(d.eligible AND s.embedding IS NOT NULL
+                    AND (s.requested_hash IS DISTINCT FROM s.embedded_hash
+                         OR s.model_revision IS DISTINCT FROM $3), false) AS draft_stale
+         FROM traces t
+         JOIN users u ON u.id = t.user_id
+         LEFT JOIN writing_atlases a ON a.user_id = t.user_id
+         LEFT JOIN trace_embeddings e ON e.trace_id = t.id AND e.user_id = t.user_id
+             AND e.model_revision = $3 AND EXISTS (
+                 SELECT 1 FROM writing_atlas_eligible_traces eligible
+                 WHERE eligible.id = t.id AND eligible.user_id = t.user_id
+             )
+         LEFT JOIN atlas_embedding_sources s ON s.draft_trace_id = t.id AND s.user_id = t.user_id
+         CROSS JOIN LATERAL (
+             SELECT enabled.eligible, coalesce(enabled.eligible AND s.embedding IS NOT NULL
+                 AND s.model_revision = $3, false) AS ready
+             FROM (SELECT t.status = 'DRAFT' AND EXISTS (
+                 SELECT 1 FROM atlas_draft_embedding_input(t.id)) AS eligible) enabled
+         ) d
+         WHERE t.id = $2 AND t.user_id = $1",
+    )
+    .bind::<SqlUuid, _>(user_id)
+    .bind::<SqlUuid, _>(trace_id)
+    .bind::<Text, _>(MODEL_REVISION)
+    .bind::<Nullable<Text>, _>(centroid_kind)
+    .get_result::<SourceContext>(conn)
+    .optional()?
+    .ok_or_else(|| PpdcError::new(404, ErrorType::ApiError, "Trace not found".into()))?;
+    if !context.allows_ai {
+        return Err(PpdcError::new(
+            403,
+            ErrorType::ApiError,
+            "AI features are disabled for this account".into(),
+        ));
+    }
+    Ok(context)
 }
 
 #[cfg(test)]
@@ -282,6 +331,8 @@ mod tests {
     #[test]
     #[ignore = "requires a disposable migrated database with pgvector; set ATLAS_RELATED_TEST_DATABASE_URL"]
     fn related_traces_are_snapshot_scoped_and_owner_only() {
+        use super::super::affinities::{self, Kind};
+
         let url = std::env::var("ATLAS_RELATED_TEST_DATABASE_URL").unwrap();
         let mut conn = PgConnection::establish(&url).unwrap();
         // Keep fixtures in this session only.
@@ -296,7 +347,7 @@ mod tests {
                 model_revision text, embedding real[], embedded_at timestamptz,
                 requested_hash text, embedded_hash text);
             CREATE TEMP VIEW writing_atlas_eligible_traces AS SELECT * FROM traces WHERE eligible;
-            CREATE TEMP TABLE writing_atlases (user_id uuid, snapshot jsonb);
+            CREATE TEMP TABLE writing_atlases (user_id uuid, snapshot jsonb, generated_at timestamptz);
             CREATE TEMP TABLE trace_embeddings (trace_id uuid, user_id uuid, model_revision text, embedding real[]);
             INSERT INTO users VALUES (lpad('9',32,'0')::uuid,true,true,'HUMAN',true),
                 (lpad('a',32,'0')::uuid,true,true,'HUMAN',true);
@@ -322,16 +373,19 @@ mod tests {
         .execute(&mut conn)
         .unwrap();
         let ids = (1..=7).map(Uuid::from_u128).collect::<Vec<_>>();
-        diesel::sql_query("INSERT INTO writing_atlases VALUES ($1,$2)")
-            .bind::<SqlUuid, _>(Uuid::from_u128(9))
-            .bind::<Jsonb, _>(json!({
-                "model_revision": MODEL_REVISION, "total_trace_count": 8,
-                "included_trace_count": 7, "ungrouped_trace_count": 5,
-                "groups": [{"terms":[],"trace_ids":ids[..2],"representative_trace_ids":[]}],
-                "ungrouped_trace_ids":ids[2..],
-            }))
-            .execute(&mut conn)
-            .unwrap();
+        diesel::sql_query(
+            "INSERT INTO writing_atlases(user_id,snapshot,generated_at) VALUES ($1,$2,now())",
+        )
+        .bind::<SqlUuid, _>(Uuid::from_u128(9))
+        .bind::<Jsonb, _>(json!({
+            "model_revision": MODEL_REVISION, "total_trace_count": 8,
+            "included_trace_count": 7, "ungrouped_trace_count": 5,
+                "groups": [{"id":"g_01","terms":[],"trace_ids":ids[..2],"representative_trace_ids":[]}],
+                "domains": [{"id":"d_01","terms":[],"trace_ids":ids[..2],"representative_trace_ids":[]}],
+            "ungrouped_trace_ids":ids[2..],
+        }))
+        .execute(&mut conn)
+        .unwrap();
         let owner = Uuid::from_u128(9);
         let source = Uuid::from_u128(1);
         let (items, draft) = read(&mut conn, owner, source, 5).unwrap();
@@ -345,6 +399,20 @@ mod tests {
             read(&mut conn, owner, source, 1).unwrap().0[0].trace_id,
             Uuid::from_u128(2)
         );
+        let affinity = |conn: &mut PgConnection, kind| {
+            serde_json::to_value(affinities::read(conn, owner, source, kind, 5).unwrap()).unwrap()
+        };
+        let fallback = affinity(&mut conn, Kind::Group);
+        assert_eq!(fallback["items"][0]["id"], "g_01");
+        assert_eq!(fallback["items"][0]["is_member"], true);
+        assert_eq!(affinity(&mut conn, Kind::Domain)["items"][0]["id"], "d_01");
+        let mut center = vec![0.0f32; 1024];
+        (center[0], center[1]) = (1.0, 0.15);
+        diesel::sql_query("UPDATE writing_atlases SET snapshot = snapshot || $1")
+            .bind::<Jsonb, _>(json!({"centroids":{"groups":{"g_01":center}}}))
+            .execute(&mut conn)
+            .unwrap();
+        assert_eq!(affinity(&mut conn, Kind::Group), fallback);
         assert_eq!(
             read(&mut conn, Uuid::from_u128(10), source, 5)
                 .unwrap_err()
@@ -394,14 +462,16 @@ mod tests {
             v
         };
         diesel::sql_query(
-            "INSERT INTO writing_atlases(user_id,enrollment_id,snapshot) VALUES($1,gen_random_uuid(),$2)
-             ON CONFLICT (user_id) DO UPDATE SET snapshot = EXCLUDED.snapshot",
+            "INSERT INTO writing_atlases(user_id,enrollment_id,snapshot,generated_at)
+             VALUES($1,gen_random_uuid(),$2,now())
+             ON CONFLICT (user_id) DO UPDATE SET snapshot = EXCLUDED.snapshot, generated_at=EXCLUDED.generated_at",
         )
         .bind::<SqlUuid, _>(owner)
         .bind::<Jsonb, _>(json!({
             "model_revision": MODEL_REVISION, "total_trace_count": 3,
-            "included_trace_count": 3, "ungrouped_trace_count": 3,
-            "groups": [], "ungrouped_trace_ids": finalized,
+            "included_trace_count": 3, "ungrouped_trace_count": 1,
+            "groups": [{"id":"g_01","terms":[],"trace_ids":finalized[..2],"representative_trace_ids":[]}],
+            "ungrouped_trace_ids": finalized[2..],
         }))
         .execute(&mut conn)
         .unwrap();
@@ -432,6 +502,12 @@ mod tests {
         let (items, state) = status(&mut conn);
         assert!(items.is_empty());
         assert_eq!(state.unwrap().status, "pending");
+        let affinity = |conn: &mut PgConnection| {
+            use super::super::affinities::{self, Kind};
+            serde_json::to_value(affinities::read(conn, owner, draft, Kind::Group, 5).unwrap())
+                .unwrap()
+        };
+        assert_eq!(affinity(&mut conn)["draft_embedding"]["status"], "pending");
 
         diesel::sql_query(
             "UPDATE atlas_embedding_sources SET embedding=$2, embedded_hash=requested_hash,
@@ -451,6 +527,10 @@ mod tests {
         let state = state.unwrap();
         assert_eq!((state.status, state.stale), ("ready", false));
         assert!(state.embedded_at.is_some());
+        let draft_affinity = affinity(&mut conn);
+        assert_eq!(draft_affinity["draft_embedding"]["status"], "ready");
+        assert_eq!(draft_affinity["items"][0]["id"], "g_01");
+        assert_eq!(draft_affinity["items"][0]["is_member"], false);
 
         // Keeps answering from the last vector while a refresh is pending.
         conn.batch_execute(&format!(
