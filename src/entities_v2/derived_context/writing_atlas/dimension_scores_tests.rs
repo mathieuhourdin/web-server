@@ -428,6 +428,11 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
         "UPDATE users SET ai_features_enabled = false WHERE id = '{owner}'"
     ))
     .unwrap();
+    assert!(!read(&mut conn, owner, trace, None).unwrap().dimensions.is_empty());
+    conn.batch_execute(&format!(
+        "UPDATE users SET ai_features_enabled_by_admin = false WHERE id = '{owner}'"
+    ))
+    .unwrap();
     assert_eq!(
         read(&mut conn, owner, trace, None).unwrap_err().status_code,
         403

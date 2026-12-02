@@ -1,18 +1,22 @@
 # Writing Atlas
 
 `GET /me/writing_atlas` reads the caller's saved atlas. It is available to
-human platform users when both their AI preference and the admin AI setting
-allow it. There is no separate Atlas enrollment. Eligible accounts get Atlas
-state on signup or when AI becomes available. Reads don't run a model, and
+human platform users unless disabled by the admin setting, even when they
+have not agreed to generative AI. There is no separate Atlas enrollment.
+Embeddings of finalized traces, clustering, maps, local labels and writing
+dimensions are computed on Hupo's servers. Reads don't run a model, and
 an initialized Atlas can be pending while the background worker runs:
 
 ```json
 {"enabled":true,"generated_at":null,"atlas":null}
 ```
 
-If AI is disabled, the response has `enabled: false` and no atlas. Revoking
-AI permission removes Atlas state and derived data. A trace deletion or
-loss of eligibility hides its old snapshot immediately; the next run rebuilds it.
+If the account is ineligible for Atlas, the response has `enabled: false`
+and no atlas. Revoking user AI agreement clears generated titles and summaries
+and draft and writing-thread vectors, but keeps finalized vectors and the
+local Atlas. An admin disable removes Atlas state and derived data. A trace
+deletion or loss of eligibility hides its old snapshot immediately; the
+next run rebuilds it. Encrypted writing is excluded in either mode.
 
 When ready, `atlas` contains `model_revision`, `total_trace_count`,
 `included_trace_count`, `ungrouped_trace_count`, and `groups`. Each group
@@ -25,7 +29,8 @@ embeddings (range −1 to 1), not a confidence or importance score. Equal
 scores retain chronological order. Older snapshots return
 `ranked_traces: null` until the grouping worker refreshes them using saved
 embeddings. Reading an Atlas never computes scores. Groups also have nullable
-`title` and `summary` fields. The production description worker sends short
+`title` and `summary` fields. Only for accounts with AI agreement, the
+production description worker sends short
 excerpts of up to four representative traces per group to GPT-6 Luna via the
 existing OpenAI integration. Embeddings and clustering stay local; request excerpts
 and generated descriptions are not kept in LLM call logs. Titles may arrive after the
@@ -80,7 +85,7 @@ pending; use `terms` for a fallback. No client action or new endpoint is needed.
 ## Projection
 
 `GET /me/writing_atlas/projection` requires `snapshot=<generated_at>` (RFC 3339,
-from the main Atlas response). It uses the same private, AI-enabled access as
+from the main Atlas response). It uses the same private Atlas access as
 the Atlas itself.
 
 - `layout=plane` (default) requires three distinct zero-based group indices
@@ -147,7 +152,7 @@ Use `day` for a calendar heatmap, `week` or `month` for comparing trends.
 Clients can divide a series by `total_counts` on nonempty buckets to compare
 its share of Atlas writing rather than its volume.
 
-The route is private and uses Atlas's existing AI settings. It reads only
+The route is private and uses the same Atlas eligibility rules. It reads only
 saved memberships and eligible trace dates; no model calls or stored
 aggregates. Invalid dates, timezone, or series IDs return 400. A missing or
 disabled Atlas returns 404. A stale or incomplete snapshot returns 409 with
@@ -184,7 +189,7 @@ lists and no embedding vectors or trace bodies in the response.
 - No match, no eligible source embedding, or no complete Atlas yet: 200
   `{"items":[]}`.
 
-The source may also be a **draft** of 500 or more characters. It then queries
+With AI agreement, the source may also be a **draft** of 500 or more characters. It then queries
 with its latest private projection (refreshed at most every ten minutes while
 the author writes) and the response adds:
 
@@ -202,7 +207,7 @@ since `embedded_at` and a refresh is queued; results still use the older
 vector. `embedded_at` is omitted until a vector exists. Candidates are still
 only finalized traces from the current Atlas; a draft is never a candidate.
 Finalized sources never include `draft_embedding`.
-- Unauthenticated: 401. Missing or not the author: 404. AI disabled: 403.
+- Unauthenticated: 401. Missing or not the author: 404. Atlas unavailable for the account: 403.
 
 ## Closest groups or domains to a trace
 
@@ -231,7 +236,7 @@ is null. New snapshots keep centroids private; for older snapshots the server
 computes missing centroids in one batch from stored vectors, without writing
 to the database. A snapshot with missing member vectors or an outdated model
 can return 409 (`snapshot_refresh_pending`). No model is called and no vectors
-are returned. Authentication and AI restrictions match the related traces route.
+are returned. Authorization and draft eligibility match the related traces route.
 - Invalid limit: 400. If otherwise ready but the database lacks pgvector:
   503 with `details.code=related_traces_unavailable`.
 
@@ -246,7 +251,7 @@ GET /me/writing_atlas/dimensions/timeline[?bucket=week&from=&to=&timezone=&displ
 GET /me/writing_atlas/dimensions/<dimension-id>/summary[?bucket=month&from=&to=&timezone=&recent_days=30]
 ```
 
-Private to the author; AI settings apply. The first route scores a finalized
+Private to the author; only draft embeddings require AI agreement. The first route scores a finalized
 trace, or a draft through its latest private projection, on each **served**
 writing dimension.
 A dimension is a direction in the embedding space defined by minimal sentence
@@ -288,7 +293,7 @@ the stored vector.
 - `axis_version` changes when the dimension's sentences or the model change.
 - No vector yet (finalized trace awaiting the worker, short or pending
   draft): `dimensions` is empty; for a draft, see `draft_embedding` as in
-  Related traces. Missing or not the author: 404. AI disabled: 403.
+  Related traces. Missing or not the author: 404. Atlas unavailable for the account: 403.
 
 `GET /me/writing_atlas/dimensions` lists the served dimensions (same fields
 plus `description`) in display order. `…/dimensions/<id>` returns one dimension with
@@ -428,8 +433,8 @@ No new model calls, pgvector extension, or vector index are needed for these
 two routes.
 
 Returns `200` with an empty `items` list when there is no usable Atlas or no
-eligible anchor or match. Unknown or unowned inputs return `404`; disabled
-AI returns `403`. Duplicate or too many sources, an empty selection, or an
+eligible anchor or match. Unknown or unowned inputs return `404`; accounts
+ineligible for Atlas receive `403`. Duplicate or too many sources, an empty selection, or an
 invalid limit return `400`. An incomplete snapshot can return `409`
 (`snapshot_refresh_pending`); concurrent lookup saturation returns `503`
 (`related_traces_busy`).

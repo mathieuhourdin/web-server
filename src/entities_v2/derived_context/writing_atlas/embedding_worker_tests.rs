@@ -533,7 +533,7 @@ fn group_only_skips_users_still_awaiting_embeddings() {
     .create_finalized(&pool)
     .unwrap();
     conn.batch_execute(&format!(
-        "INSERT INTO writing_atlases(user_id, enrollment_id) VALUES('{owner}', gen_random_uuid()) ON CONFLICT (user_id) DO NOTHING"
+        "UPDATE users SET ai_features_enabled = false WHERE id = '{owner}'"
     ))
     .unwrap();
     assert!(persist::next_job(&mut conn, true).unwrap().is_none());
@@ -543,5 +543,10 @@ fn group_only_skips_users_still_awaiting_embeddings() {
             .unwrap()
             .user_id,
         owner
+    );
+    assert_eq!(
+        persist::next_embedding_job(&mut conn).unwrap().unwrap().user_id,
+        owner,
+        "finalized traces are embedded regardless of generative consent"
     );
 }

@@ -39,7 +39,7 @@ pub struct RelatedQuery {
 #[derive(QueryableByName)]
 pub(super) struct SourceContext {
     #[diesel(sql_type = Bool)]
-    allows_ai: bool,
+    allows_atlas: bool,
     #[diesel(sql_type = Bool)]
     eligible_embedding: bool,
     #[diesel(sql_type = Nullable<Jsonb>)]
@@ -131,7 +131,7 @@ struct RelatedResponse {
     draft_embedding: Option<DraftEmbedding>,
 }
 
-// The caller has verified ownership, consent and embedding eligibility in the
+// The caller has verified ownership and embedding eligibility in the
 // same transaction. The candidate IDs come only from that user's Atlas. A draft
 // queries with its private projection; it is never itself a candidate.
 const NEIGHBORS_SQL: &str = "
@@ -274,8 +274,7 @@ pub(super) fn read_source(
     centroid_kind: Option<&str>,
 ) -> Result<SourceContext, PpdcError> {
     let context = diesel::sql_query(
-        "SELECT (u.ai_features_enabled AND u.ai_features_enabled_by_admin
-                 AND u.principal_type = 'HUMAN' AND u.is_platform_user) AS allows_ai,
+        "SELECT atlas_local_user_eligible(t.user_id) AS allows_atlas,
                 e.trace_id IS NOT NULL OR d.ready AS eligible_embedding,
                 a.generated_at, a.snapshot - 'umap' - 'umap_attempted' - 'centroids' AS snapshot,
                 a.snapshot->'centroids'->$4 AS centroids,
@@ -290,7 +289,6 @@ pub(super) fn read_source(
                     AND (s.requested_hash IS DISTINCT FROM s.embedded_hash
                          OR s.model_revision IS DISTINCT FROM $3), false) AS draft_stale
          FROM traces t
-         JOIN users u ON u.id = t.user_id
          LEFT JOIN writing_atlases a ON a.user_id = t.user_id
          LEFT JOIN trace_embeddings e ON e.trace_id = t.id AND e.user_id = t.user_id
              AND e.model_revision = $3 AND EXISTS (
@@ -313,11 +311,11 @@ pub(super) fn read_source(
     .get_result::<SourceContext>(conn)
     .optional()?
     .ok_or_else(|| PpdcError::new(404, ErrorType::ApiError, "Trace not found".into()))?;
-    if !context.allows_ai {
+    if !context.allows_atlas {
         return Err(PpdcError::new(
             403,
             ErrorType::ApiError,
-            "AI features are disabled for this account".into(),
+            "Writing Atlas is unavailable for this account".into(),
         ));
     }
     Ok(context)
@@ -420,6 +418,10 @@ mod tests {
             404
         );
         conn.batch_execute("UPDATE users SET ai_features_enabled=false")
+            .unwrap();
+        assert_eq!(read(&mut conn, owner, source, 5).unwrap().0.len(), 2);
+        assert_eq!(affinity(&mut conn, Kind::Group), fallback);
+        conn.batch_execute("UPDATE users SET ai_features_enabled_by_admin=false")
             .unwrap();
         assert_eq!(
             read(&mut conn, owner, source, 5).unwrap_err().status_code,
@@ -541,14 +543,33 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert!(state.unwrap().stale);
 
-        // Too short: the projection is gone and nothing is returned.
+        // Revoking AI leaves the published local Atlas and finalized vectors,
+        // but drops draft vectors and invalidates in-flight descriptions.
+        use super::super::{model::AtlasDescription, persist};
+        let job = persist::pending_descriptions(&mut conn, Some(owner), 1)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let description = AtlasDescription {
+            title: "Synthetic AI title".into(),
+            summary: "Synthetic AI summary".into(),
+        };
+        assert!(persist::save_description(&mut conn, &job, Some(&description)).unwrap());
         conn.batch_execute(&format!(
-            "UPDATE traces SET content='short' WHERE id='{draft}'"
+            "UPDATE users SET ai_features_enabled=false WHERE id='{owner}'"
         ))
         .unwrap();
         let (items, state) = status(&mut conn);
         assert!(items.is_empty());
         let state = state.unwrap();
         assert_eq!((state.status, state.embedded_at), ("ineligible", None));
+        let atlas = persist::read(&mut conn, owner).unwrap().atlas.unwrap();
+        assert_eq!(atlas.groups[0].id.as_deref(), Some("g_01"));
+        assert!(atlas.groups[0].title.is_none() && atlas.groups[0].summary.is_none());
+        assert_eq!(read(&mut conn, owner, finalized[0], 5).unwrap().0.len(), 1);
+        assert!(persist::pending_descriptions(&mut conn, Some(owner), 1)
+            .unwrap()
+            .is_empty());
+        assert!(!persist::save_description(&mut conn, &job, Some(&description)).unwrap());
     }
 }

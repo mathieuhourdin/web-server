@@ -87,6 +87,12 @@ Rollout (copy `embedding-worker.compose.yml` into the pilot directory first):
    New finalized traces should get vectors within a poll or two; the next
    nightly pass picks up the dirty Atlas.
 
+Finalized trace indexing and grouping are available without generative AI
+agreement. Draft and thread-summary embeddings and all generated descriptions
+still require agreement. When changing this eligibility policy, deploy the API
+first so it applies migrations, then recreate the persistent embedding worker
+with the matching image. No new cron is needed.
+
 Rollback: `bash run-pilot.sh embeddings-down` first, then restore the legacy
 `run-pilot.sh group` cron line. The new table is ignored by older binaries.
 

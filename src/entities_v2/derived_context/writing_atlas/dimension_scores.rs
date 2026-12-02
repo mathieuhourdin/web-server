@@ -108,7 +108,7 @@ const TOP_SQL: &str = "
 #[derive(QueryableByName)]
 struct Context {
     #[diesel(sql_type = Bool)]
-    allows_ai: bool,
+    allows_atlas: bool,
     /// The finalized trace's vector, or the draft's latest private projection.
     #[diesel(sql_type = Nullable<Array<Float4>>)]
     vector: Option<Vec<f32>>,
@@ -425,7 +425,7 @@ pub async fn list(
     let user_id = session.user_id.ok_or_else(PpdcError::unauthorized)?;
     let display = display_filter(query.display)?;
     let dimensions = blocking(pool, "Writing dimensions listing", move |conn| {
-        require_ai(conn, user_id)?;
+        require_atlas(conn, user_id)?;
         Ok(served_axes(conn, display.as_deref(), None)?
             .into_iter()
             .map(|row| ListedDimension {
@@ -458,7 +458,7 @@ fn dimension_detail(
     user_id: Uuid,
     dimension_id: &str,
 ) -> Result<DimensionDetail, PpdcError> {
-    require_ai(conn, user_id)?;
+    require_atlas(conn, user_id)?;
     let axis = served_axes(conn, None, Some(dimension_id))?
         .into_iter()
         .next()
@@ -522,28 +522,23 @@ pub async fn top(
     Ok(private(response))
 }
 
-fn require_ai(conn: &mut PgConnection, user_id: Uuid) -> Result<(), PpdcError> {
-    let allowed = diesel::sql_query(
-        "SELECT (ai_features_enabled AND ai_features_enabled_by_admin
-                 AND principal_type = 'HUMAN' AND is_platform_user) AS value
-         FROM users WHERE id = $1",
-    )
-    .bind::<SqlUuid, _>(user_id)
-    .get_result::<Flag>(conn)
-    .optional()?
-    .is_some_and(|f| f.value);
+fn require_atlas(conn: &mut PgConnection, user_id: Uuid) -> Result<(), PpdcError> {
+    let allowed = diesel::sql_query("SELECT atlas_local_user_eligible($1) AS value")
+        .bind::<SqlUuid, _>(user_id)
+        .get_result::<Flag>(conn)?
+        .value;
     if allowed {
         Ok(())
     } else {
-        Err(ai_disabled())
+        Err(atlas_unavailable())
     }
 }
 
-fn ai_disabled() -> PpdcError {
+fn atlas_unavailable() -> PpdcError {
     PpdcError::new(
         403,
         ErrorType::ApiError,
-        "AI features are disabled for this account".into(),
+        "Writing Atlas is unavailable for this account".into(),
     )
 }
 
@@ -579,8 +574,7 @@ fn read(
 ) -> Result<DimensionsResponse, PpdcError> {
     // Eligibility is rechecked here, not only through the cleanup triggers.
     let context = diesel::sql_query(
-        "SELECT (u.ai_features_enabled AND u.ai_features_enabled_by_admin
-                 AND u.principal_type = 'HUMAN' AND u.is_platform_user) AS allows_ai,
+        "SELECT atlas_local_user_eligible(t.user_id) AS allows_atlas,
                 CASE WHEN t.status = 'DRAFT' THEN
                     CASE WHEN d.eligible AND s.model_revision = $3 THEN s.embedding END
                 ELSE (SELECT e.embedding FROM trace_embeddings e
@@ -596,7 +590,6 @@ fn read(
                     AND (s.requested_hash IS DISTINCT FROM s.embedded_hash
                          OR s.model_revision IS DISTINCT FROM $3), false) AS draft_stale
          FROM traces t
-         JOIN users u ON u.id = t.user_id
          LEFT JOIN atlas_embedding_sources s ON s.draft_trace_id = t.id AND s.user_id = t.user_id
          CROSS JOIN LATERAL (
              SELECT t.status = 'DRAFT'
@@ -610,8 +603,8 @@ fn read(
     .get_result::<Context>(conn)
     .optional()?
     .ok_or_else(|| PpdcError::new(404, ErrorType::ApiError, "Trace not found".into()))?;
-    if !context.allows_ai {
-        return Err(ai_disabled());
+    if !context.allows_atlas {
+        return Err(atlas_unavailable());
     }
     let draft = draft_embedding(
         context.draft_status.as_deref(),
@@ -684,7 +677,7 @@ fn top_traces(
     limit: i64,
     period: Option<&Period>,
 ) -> Result<TopResponse, PpdcError> {
-    require_ai(conn, user_id)?;
+    require_atlas(conn, user_id)?;
     let axis = served_axes(conn, None, Some(dimension_id))?
         .into_iter()
         .next()

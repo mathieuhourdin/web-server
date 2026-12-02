@@ -50,8 +50,7 @@ pub(super) fn snapshot_for_read(
                 CASE WHEN $2 THEN a.snapshot - 'centroids'
                      ELSE a.snapshot - 'umap' - 'centroids' END AS snapshot
          FROM writing_atlases a JOIN users u ON u.id = a.user_id
-         WHERE a.user_id = $1 AND u.ai_features_enabled AND u.ai_features_enabled_by_admin
-           AND u.principal_type = 'HUMAN' AND u.is_platform_user",
+         WHERE a.user_id = $1 AND atlas_local_user_eligible(a.user_id)",
     )
     .bind::<SqlUuid, _>(user_id)
     .bind::<Bool, _>(include_umap)
@@ -173,9 +172,8 @@ pub(super) fn read(conn: &mut PgConnection, user_id: Uuid) -> Result<AtlasRespon
     let row = diesel::sql_query(
         "SELECT a.generated_at,
                 a.snapshot - 'umap' - 'ungrouped_trace_ids' - 'umap_attempted' - 'centroids' AS snapshot
-         FROM writing_atlases a JOIN users u ON u.id = a.user_id
-         WHERE a.user_id = $1 AND u.ai_features_enabled AND u.ai_features_enabled_by_admin
-           AND u.principal_type = 'HUMAN' AND u.is_platform_user",
+         FROM writing_atlases a
+         WHERE a.user_id = $1 AND atlas_local_user_eligible(a.user_id)",
     )
     .bind::<SqlUuid, _>(user_id)
     .get_result::<SnapshotRow>(conn)
@@ -203,10 +201,9 @@ pub(super) fn get_or_initialize(
         return Ok(existing);
     }
     conn.transaction(|conn| {
-        // Serialize initialization with the trigger deleting Atlas state when AI is disabled.
+        // Serialize initialization with the trigger deleting Atlas state when local eligibility changes.
         let user = diesel::sql_query(
-            "SELECT id FROM users WHERE id = $1 AND ai_features_enabled
-             AND ai_features_enabled_by_admin AND principal_type = 'HUMAN'
+            "SELECT id FROM users WHERE id = $1 AND ai_features_enabled_by_admin AND principal_type = 'HUMAN'
              AND is_platform_user FOR SHARE",
         )
         .bind::<SqlUuid, _>(user_id)
@@ -262,9 +259,8 @@ pub(super) fn next_job(
     diesel::sql_query(
         "WITH next AS (
             SELECT a.user_id
-            FROM writing_atlases a JOIN users u ON u.id = a.user_id
-            WHERE u.ai_features_enabled AND u.ai_features_enabled_by_admin
-                AND u.principal_type = 'HUMAN' AND u.is_platform_user
+            FROM writing_atlases a
+            WHERE atlas_local_user_eligible(a.user_id)
                 AND (NOT $4 OR NOT EXISTS (
                     SELECT 1 FROM writing_atlas_eligible_traces t
                     WHERE t.user_id = a.user_id AND NOT EXISTS (
@@ -306,7 +302,7 @@ pub(super) fn next_embedding_job(conn: &mut PgConnection) -> QueryResult<Option<
     diesel::sql_query(
         "WITH next AS (
             SELECT a.user_id FROM writing_atlases a
-            WHERE atlas_ai_user_eligible(a.user_id)
+            WHERE atlas_local_user_eligible(a.user_id)
                 AND (a.embedding_retry_after IS NULL OR a.embedding_retry_after <= statement_timestamp())
                 AND EXISTS (
                     SELECT 1 FROM writing_atlas_eligible_traces t

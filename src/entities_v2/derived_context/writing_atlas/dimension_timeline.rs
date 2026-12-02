@@ -316,7 +316,7 @@ pub(super) fn read_timeline(
     query: TimelineQuery,
     display: Option<&str>,
 ) -> Result<Timeline, PpdcError> {
-    require_ai(conn, user_id)?;
+    require_atlas(conn, user_id)?;
     let tz = timezone(conn, user_id, query.timezone.as_deref())?;
     let bucket = query.bucket.unwrap_or(Bucket::Week);
     let (from, to) = range(query.from, query.to, tz, |to| {
@@ -406,7 +406,7 @@ pub(super) fn read_summary(
     dimension_id: &str,
     query: SummaryQuery,
 ) -> Result<Summary, PpdcError> {
-    require_ai(conn, user_id)?;
+    require_atlas(conn, user_id)?;
     let recent_days = query.recent_days.unwrap_or(DEFAULT_RECENT_DAYS);
     if !(1..=MAX_RECENT_DAYS).contains(&recent_days) {
         return Err(bad_request(format!("recent_days must be between 1 and {MAX_RECENT_DAYS}")));

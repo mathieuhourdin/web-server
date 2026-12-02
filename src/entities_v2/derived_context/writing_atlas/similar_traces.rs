@@ -52,7 +52,7 @@ pub(crate) struct Sources {
 #[derive(QueryableByName)]
 struct Context {
     #[diesel(sql_type = Bool)]
-    allows_ai: bool,
+    allows_atlas: bool,
     #[diesel(sql_type = Nullable<Jsonb>)]
     snapshot: Option<serde_json::Value>,
 }
@@ -256,8 +256,7 @@ fn load(conn: &mut PgConnection, owner: Uuid, sources: Sources) -> Result<Input,
         ..Input::default()
     };
     let context = diesel::sql_query(
-        "SELECT (u.ai_features_enabled AND u.ai_features_enabled_by_admin
-                 AND u.principal_type='HUMAN' AND u.is_platform_user) AS allows_ai,
+        "SELECT atlas_local_user_eligible(u.id) AS allows_atlas,
                 a.snapshot - 'umap' - 'centroids' AS snapshot
          FROM users u LEFT JOIN writing_atlases a ON a.user_id=u.id WHERE u.id=$1",
     )
@@ -265,8 +264,8 @@ fn load(conn: &mut PgConnection, owner: Uuid, sources: Sources) -> Result<Input,
     .get_result::<Context>(conn)
     .optional()?
     .ok_or_else(PpdcError::unauthorized)?;
-    if !context.allows_ai {
-        return Err(error(403, "AI features are disabled for this account"));
+    if !context.allows_atlas {
+        return Err(error(403, "Writing Atlas is unavailable for this account"));
     }
     let Some(value) = context.snapshot else {
         return Ok(input);
