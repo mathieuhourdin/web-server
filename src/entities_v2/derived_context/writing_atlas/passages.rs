@@ -17,11 +17,14 @@ use super::{
     persist::{Job, TraceInput},
 };
 
-/// Longest text whose passages are kept (characters). Longer traces keep the
-/// passages of this prefix; their vector still follows atlas_embedding_body.
-pub(super) const MAX_PASSAGE_SOURCE_CHARS: i32 = 80_000;
+/// Longest text whose passages are kept (characters): the whole text of nearly
+/// every trace. Longer traces keep the passages of this prefix (their vector
+/// still follows atlas_embedding_body). Bounded so that one trace, passages
+/// and vector together (about 19 chunks), embeds well within the call timeout
+/// on the worker's 0.5 vCPU.
+pub(super) const MAX_PASSAGE_SOURCE_CHARS: i32 = 20_000;
 /// Characters sent in one `embed_passages` call (at least one trace).
-const BATCH_CHARS: usize = 48_000;
+const BATCH_CHARS: usize = 24_000;
 const MAX_PASSAGES_PER_TRACE: usize = 128;
 
 #[derive(Serialize)]

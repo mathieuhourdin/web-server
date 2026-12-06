@@ -165,8 +165,9 @@ representative passages are unchanged; revoking AI agreement clears them.
 ### Passages
 
 Every finalized trace's text is stored as passages (`trace_passages`: character
-range in `traces.content`, token count, vector), whole text up to 80,000
-characters. The trace vector keeps its recipe (token-weighted mean of at most 8
+range in `traces.content`, token count, vector): the whole text, or its first
+20,000 characters for the rare longer traces (bounded so that embedding one
+trace fits the worker's call timeout). The trace vector keeps its recipe (token-weighted mean of at most 8
 of these chunks, over `atlas_embedding_body`), so passages do not change any
 existing Atlas result. A passage lives exactly as long as its trace vector.
 Traces embedded before passages existed are backfilled by the embedding worker

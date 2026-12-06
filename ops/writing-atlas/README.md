@@ -197,8 +197,9 @@ The embedding worker saves each finalized trace's passages with its vector
 for older traces: `passages backfilled=… drifted=…` per batch. `drifted` counts
 traces whose recomputed vector differs from the stored one (cosine < 0.9999):
 it should stay 0; a nonzero count means the model or its inputs changed. The
-stored vector is never replaced by the backfill. Calls carry at most 48,000
-characters (at least one trace).
+stored vector is never replaced by the backfill. Calls carry at most 24,000
+characters (at least one trace); a trace's passages cover its first 20,000
+characters, so one call stays far below `WRITING_ATLAS_EMBED_TIMEOUT_SECONDS`.
 
 The `--group-only` run computes episodes after the Atlas, for users whose
 passages changed and are complete (`episode_users=…`). It needs no embedding
