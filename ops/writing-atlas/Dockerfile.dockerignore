@@ -16,6 +16,7 @@
 !workers/writing_atlas/
 !workers/writing_atlas/compute.py
 !workers/writing_atlas/describe.py
+!workers/writing_atlas/episodes.py
 !workers/writing_atlas/group_labels.py
 !workers/writing_atlas/worker.py
 !workers/writing_atlas/requirements.txt

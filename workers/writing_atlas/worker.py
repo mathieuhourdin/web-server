@@ -11,6 +11,7 @@ os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
 import compute
+import episodes
 from group_labels import fallback_titles
 import numpy as np
 
@@ -86,6 +87,12 @@ def main(model_dir):
                     model, _ = compute.load_model(model_dir, device="cpu", threads=1)
                 texts = [f"{row['title']}\n\n{row['content']}".strip() for row in rows]
                 result = compute.embed(model, texts, batch_size=4, max_chunks=8).tolist()
+            elif request["op"] == "embed_passages" and 1 <= len(rows) <= 8:
+                if model is None:
+                    model, _ = compute.load_model(model_dir, device="cpu", threads=1)
+                result = compute.embed_passages(model, rows, batch_size=4, max_chunks=8)
+            elif request["op"] == "episodes" and 1 <= len(rows) <= episodes.MAX_PASSAGES:
+                result = episodes.episodes(rows, request["params"])
             elif request["op"] == "cluster" and 5 <= len(rows) <= 2000:
                 result = cluster(rows)
             elif request["op"] == "umap" and 3 <= len(rows) <= 2000:

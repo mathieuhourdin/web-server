@@ -190,6 +190,36 @@ domain batches per run. Install the hosted line from
 after updating both the grouping worker and API images. Older snapshots
 get domains on the next grouping pass using their existing embeddings.
 
+## Passages and episodes
+
+The embedding worker saves each finalized trace's passages with its vector
+(`embed_passages` operation) and, when no vector is missing, backfills passages
+for older traces: `passages backfilled=… drifted=…` per batch. `drifted` counts
+traces whose recomputed vector differs from the stored one (cosine < 0.9999):
+it should stay 0; a nonzero count means the model or its inputs changed. The
+stored vector is never replaced by the backfill. Calls carry at most 48,000
+characters (at least one trace).
+
+The `--group-only` run computes episodes after the Atlas, for users whose
+passages changed and are complete (`episode_users=…`). It needs no embedding
+model (only the worker's Python and `igraph`), clusters at most 6,000 passages
+per user per run, and only the open window once episodes are sealed. A
+per-user failure is logged and retried next run. To recompute a user from
+scratch:
+
+```sql
+UPDATE atlas_episode_state SET computed_revision = NULL, sealed_before = NULL,
+    sealed_fingerprint = NULL WHERE user_id = '<uuid>';
+```
+
+`run-hosted-descriptions.sh` also names pending episodes (six per request,
+counted in the same daily Atlas description limit), for one user or, with
+`--pending-domains`, up to 48 pending episodes across accounts.
+
+Rollout: deploy the API (it applies the migration), then the worker image
+(`episodes.py` is new), and recreate the embedding worker. Rollback: older
+binaries ignore the new tables; `down.sql` drops them.
+
 ## Optional pgvector for Related traces
 
 Only `GET /traces/:id/related` uses pgvector. It casts the existing `real[]`

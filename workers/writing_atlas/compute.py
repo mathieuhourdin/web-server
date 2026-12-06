@@ -42,11 +42,13 @@ def load_model(model_dir, device, threads):
     return model, device
 
 
-def chunks(tokenizer, text):
+def chunk_spans(tokenizer, text):
+    """(start, end, token count) of each chunk of `text`: CHUNK_TOKENS tokens,
+    cut at a paragraph break when one is near the end."""
     offsets = tokenizer(text, add_special_tokens=False, truncation=False,
                         return_offsets_mapping=True, verbose=False)["offset_mapping"]
     if not offsets:
-        yield text, 1
+        yield 0, len(text), 1
     start = 0
     while start < len(offsets):
         end = min(start + CHUNK_TOKENS, len(offsets))
@@ -57,17 +59,35 @@ def chunks(tokenizer, text):
                     break
         left = 0 if start == 0 else offsets[start][0]
         right = len(text) if end == len(offsets) else offsets[end][0]
-        yield text[left:right], end - start
+        yield left, right, end - start
         start = end
+
+
+def chunks(tokenizer, text):
+    for left, right, tokens in chunk_spans(tokenizer, text):
+        yield text[left:right], tokens
+
+
+def sampled(count, max_chunks):
+    """Indices of the chunks that make the trace vector: all, or max_chunks spread
+    over the beginning, middle and end of very long traces."""
+    if max_chunks is None or count <= max_chunks:
+        return list(range(count))
+    return np.linspace(0, count - 1, max_chunks, dtype=int).tolist()
+
+
+def weighted_mean(vectors, weights):
+    vector = np.average(vectors, axis=0, weights=weights)
+    norm = np.linalg.norm(vector)
+    if not np.isfinite(norm) or norm == 0:
+        raise ValueError("Invalid embedding")
+    return (vector / norm).astype(np.float32)
 
 
 def embed(model, texts, batch_size, max_chunks=None):
     parts = [list(chunks(model.tokenizer, text)) for text in texts]
-    if max_chunks is not None:
-        # Keep coverage of the beginning, middle and end of very long traces.
-        parts = [group if len(group) <= max_chunks else [
-            group[i] for i in np.linspace(0, len(group) - 1, max_chunks, dtype=int)
-        ] for group in parts]
+    # Keep coverage of the beginning, middle and end of very long traces.
+    parts = [[group[i] for i in sampled(len(group), max_chunks)] for group in parts]
     vectors = model.encode(
         [text for group in parts for text, _ in group],
         batch_size=batch_size, normalize_embeddings=True, show_progress_bar=False,
@@ -76,13 +96,57 @@ def embed(model, texts, batch_size, max_chunks=None):
     result = []
     for group in parts:
         end = cursor + len(group)
-        vector = np.average(vectors[cursor:end], axis=0, weights=[n for _, n in group])
-        norm = np.linalg.norm(vector)
-        if not np.isfinite(norm) or norm == 0:
-            raise ValueError("Invalid embedding")
-        result.append((vector / norm).astype(np.float32))
+        result.append(weighted_mean(vectors[cursor:end], [n for _, n in group]))
         cursor = end
     return np.stack(result)
+
+
+def model_input(title, body):
+    """The text embedded for a trace, and the position of `body` inside it."""
+    raw = f"{title}\n\n{body}"
+    lead = len(raw) - len(raw.lstrip())
+    return raw.strip(), len(title) + 2 - lead
+
+
+def embed_passages(model, rows, batch_size, max_chunks=8):
+    """Every chunk of each trace, with its vector and its character range in the
+    content, plus the trace vector exactly as `embed` computes it.
+
+    `content` is the trace's embedding body (atlas_embedding_body, which shortens
+    very long traces); `full_content`, when present, is the longer text whose
+    passages are kept. The trace vector always comes from `content`.
+    """
+    jobs = []
+    for row in rows:
+        full = row.get("full_content")
+        text, offset = model_input(row["title"], full if full is not None else row["content"])
+        spans = list(chunk_spans(model.tokenizer, text))
+        length = len(full if full is not None else row["content"])
+        passages = []
+        for left, right, tokens in spans:
+            start = min(length, max(0, left - offset))
+            passages.append((text[left:right], tokens, start, min(length, max(start, right - offset))))
+        jobs.append((row, full, passages))
+    texts = [p[0] for _, _, passages in jobs for p in passages]
+    vectors = model.encode(texts, batch_size=batch_size, normalize_embeddings=True,
+                           show_progress_bar=False) if texts else np.zeros((0, 1024))
+    shortened = [f"{row['title']}\n\n{row['content']}".strip() for row, full, _ in jobs if full is not None]
+    short_vectors = iter(embed(model, shortened, batch_size, max_chunks) if shortened else [])
+    result, cursor = [], 0
+    for row, full, passages in jobs:
+        own = vectors[cursor:cursor + len(passages)]
+        cursor += len(passages)
+        if full is None:
+            keep = sampled(len(passages), max_chunks)
+            vector = weighted_mean(own[keep], [passages[i][1] for i in keep])
+        else:
+            vector = next(short_vectors)
+        result.append({
+            "vector": vector.tolist(),
+            "passages": [{"start": start, "end": end, "tokens": tokens, "vector": v.astype(np.float32).tolist()}
+                         for (_, tokens, start, end), v in zip(passages, own, strict=True)],
+        })
+    return result
 
 
 def cosine_similarity(vectors):

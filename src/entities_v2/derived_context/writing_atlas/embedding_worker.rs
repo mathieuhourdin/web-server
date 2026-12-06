@@ -13,7 +13,9 @@ use diesel::{connection::SimpleConnection, PgConnection};
 use tokio::time::{sleep, timeout, Instant};
 
 use super::{
-    dimensions, persist,
+    dimensions,
+    passages::{self, EmbeddedTrace, PassageRow},
+    persist,
     processor::{ensure_embeddings, worker, ComputeWorker, Options, EMBEDDING_BATCH},
     sources::{self, Claim, EmbedRow, Kind},
 };
@@ -89,8 +91,9 @@ pub async fn run(conn: &mut PgConnection, opts: &Options, cfg: &WorkerConfig) ->
 
 /// One scheduling round: dimension maintenance (rare, a few short
 /// sentences), a batch of draft/thread work, then a batch of finalized gap
-/// work. Alternating keeps continuous drafting from starving the backlog,
-/// while first drafts and summaries never wait behind a bulk backfill.
+/// work, and only when no vector is missing, a batch of passage backfill.
+/// Alternating keeps continuous drafting from starving the backlog, while
+/// first drafts and summaries never wait behind a bulk backfill.
 pub(super) async fn pass(
     conn: &mut PgConnection,
     opts: &Options,
@@ -100,7 +103,8 @@ pub(super) async fn pass(
     let d = dimension_batch(conn, opts, cfg, model).await?;
     let a = source_batch(conn, opts, cfg, model).await?;
     let b = finalized_batch(conn, opts, cfg, model).await?;
-    Ok(d || a || b)
+    let c = !b && backfill_batch(conn, opts, cfg, model).await?;
+    Ok(d || a || b || c)
 }
 
 /// Embeds dimension pairs that lack vectors for the current model, then
@@ -235,18 +239,11 @@ async fn finalized_batch(
     let Some(job) = persist::next_embedding_job(conn)? else {
         return Ok(false);
     };
-    let traces = persist::missing(conn, &job, EMBEDDING_BATCH)?;
+    let traces = passages::within_budget(persist::missing(conn, &job, EMBEDDING_BATCH)?);
     if traces.is_empty() {
         return Ok(false);
     }
-    let rows: Vec<_> = traces
-        .iter()
-        .map(|t| EmbedRow {
-            title: &t.title,
-            content: &t.content,
-        })
-        .collect();
-    match embed(model, opts, cfg, &rows, "finalized").await {
+    match embed_passages(model, opts, cfg, &traces, "finalized").await {
         Ok(vectors) => {
             // Marks the Atlas dirty; the nightly group-only run picks it up.
             let saved = persist::save_embeddings(conn, &job, &traces, vectors)?;
@@ -261,6 +258,100 @@ async fn finalized_batch(
         }
     }
     Ok(true)
+}
+
+/// Passages for traces embedded before they existed. The stored vector stays;
+/// a recomputed vector that differs is only counted (model or input drift).
+async fn backfill_batch(
+    conn: &mut PgConnection,
+    opts: &Options,
+    cfg: &WorkerConfig,
+    model: &mut Model,
+) -> Result<bool> {
+    let Some(job) = passages::next_backfill_job(conn)? else {
+        return Ok(false);
+    };
+    let mut inputs = passages::backfill_inputs(conn, &job, EMBEDDING_BATCH)?;
+    inputs.truncate(passages::budget_count(&inputs, |input| &input.trace));
+    if inputs.is_empty() {
+        return Ok(false);
+    }
+    let rows: Vec<_> = inputs
+        .iter()
+        .map(|input| PassageRow::from(&input.trace))
+        .collect();
+    let lengths: Vec<_> = inputs
+        .iter()
+        .map(|input| input.trace.source_chars())
+        .collect();
+    match embed_rows(model, opts, cfg, &rows, "backfill").await {
+        Ok(results) if passages::ensure_embedded(&results, &lengths).is_ok() => {
+            let outcome = passages::save_backfill(conn, &job, &inputs, results)?;
+            eprintln!(
+                "writing atlas embedding worker: passages backfilled={} drifted={}",
+                outcome.traces, outcome.drifted
+            );
+        }
+        Ok(_) | Err(_) => {
+            eprintln!("writing atlas embedding worker: passage backfill batch failed");
+            model.compute.take();
+            persist::defer_embedding_job(conn, &job, FINALIZED_RETRY_SECONDS)?;
+        }
+    }
+    Ok(true)
+}
+
+/// `embed_passages` for finalized traces: the trace vector and every passage.
+async fn embed_passages(
+    model: &mut Model,
+    opts: &Options,
+    cfg: &WorkerConfig,
+    traces: &[persist::TraceInput],
+    kinds: &str,
+) -> Result<Vec<EmbeddedTrace>> {
+    let rows: Vec<_> = traces.iter().map(PassageRow::from).collect();
+    let results = embed_rows(model, opts, cfg, &rows, kinds).await?;
+    let lengths: Vec<_> = traces
+        .iter()
+        .map(persist::TraceInput::source_chars)
+        .collect();
+    if let Err(error) = passages::ensure_embedded(&results, &lengths) {
+        model.compute.take();
+        return Err(error);
+    }
+    Ok(results)
+}
+
+async fn embed_rows(
+    model: &mut Model,
+    opts: &Options,
+    cfg: &WorkerConfig,
+    rows: &[PassageRow<'_>],
+    kinds: &str,
+) -> Result<Vec<EmbeddedTrace>> {
+    let cold = model.compute.is_none();
+    let started = Instant::now();
+    let result = async {
+        let compute = worker(&mut model.compute, opts)?;
+        timeout(cfg.call_timeout, compute.call("embed_passages", rows))
+            .await
+            .context("embedding call timed out")?
+    }
+    .await;
+    eprintln!(
+        "writing atlas embedding worker: embed_passages kinds={kinds} batch={} cold={cold} elapsed_ms={} child_peak_rss_kb={}",
+        rows.len(),
+        started.elapsed().as_millis(),
+        model
+            .compute
+            .as_ref()
+            .and_then(ComputeWorker::peak_rss_kb)
+            .map_or_else(|| "n/a".into(), |kb| kb.to_string()),
+    );
+    if result.is_err() {
+        model.compute.take();
+    }
+    result
 }
 
 /// Calls the warm child (starting it lazily), with a deadline. Any failure

@@ -15,7 +15,7 @@ use crate::{
     entities_v2::{
         platform_infra::ai_usage_guard::{
             ensure_ai_usage_allowed, AiUsageKind, ATLAS_DESCRIPTION_CALL_NAME,
-            ATLAS_DOMAIN_DESCRIPTION_CALL_NAME,
+            ATLAS_DOMAIN_DESCRIPTION_CALL_NAME, ATLAS_EPISODE_DESCRIPTION_CALL_NAME,
         },
         user::User,
     },
@@ -23,6 +23,7 @@ use crate::{
 };
 
 use super::{
+    episodes::{self, DescriptionExcerpt, PendingDescription},
     model::{AtlasDescription, AtlasDomain},
     persist::{self, DescriptionInput},
 };
@@ -31,6 +32,9 @@ pub const DESCRIPTION_MODEL: &str = "gpt-6-luna";
 const EXCERPT_LIMIT: usize = 1_400;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 const DOMAIN_BATCH_LIMIT: i64 = 8;
+/// Episodes named in one request, and pending episodes read per all-users run.
+const EPISODE_BATCH: usize = 6;
+const EPISODE_PENDING_LIMIT: i64 = 48;
 
 async fn describe(
     inputs: &[DescriptionInput],
@@ -276,6 +280,166 @@ async fn name_pending_domains(
     Ok(())
 }
 
+#[derive(Serialize)]
+struct EpisodeNamingInput<'a> {
+    id: String,
+    period: String,
+    terms: &'a [String],
+    excerpts: Vec<DescriptionExcerpt>,
+}
+
+#[derive(Deserialize)]
+struct EpisodeNamingOutput {
+    episodes: Vec<NamedDomain>,
+}
+
+async fn describe_episodes(
+    inputs: &[EpisodeNamingInput<'_>],
+    user_id: Uuid,
+) -> Result<EpisodeNamingOutput> {
+    let source = serde_json::to_string(inputs)?;
+    GptRequestConfig::new(
+        DESCRIPTION_MODEL.to_owned(),
+        include_str!("episode_description_system.md"),
+        format!("Journal episodes (JSON source data):\n{source}"),
+        Some(json!({
+            "type": "object", "additionalProperties": false,
+            "properties": {"episodes": {"type": "array", "items": {
+                "type": "object", "additionalProperties": false,
+                "properties": { "id": {"type": "string"}, "title": {"type": "string"}, "summary": {"type": "string"} },
+                "required": ["id", "title", "summary"]
+            }}},
+            "required": ["episodes"]
+        })),
+        None,
+    )
+    .with_display_name(ATLAS_EPISODE_DESCRIPTION_CALL_NAME)
+    .with_reasoning_effort(GptReasoningEffort::Low)
+    .with_metadata_only(2_400)
+    .with_user_id(user_id)
+    .execute::<EpisodeNamingOutput>()
+    .await
+    .map_err(|_| anyhow::anyhow!("Atlas episode description provider request failed"))
+}
+
+/// Valid, distinct descriptions by position in the batch (ids "e1", "e2"...);
+/// anything else is dropped and retried later.
+fn episode_names(count: usize, output: EpisodeNamingOutput) -> Vec<Option<AtlasDescription>> {
+    let mut names: Vec<Option<AtlasDescription>> = (0..count).map(|_| None).collect();
+    let mut titles = HashSet::new();
+    for row in output.episodes {
+        let Some(index) = row
+            .id
+            .strip_prefix('e')
+            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|n| n.checked_sub(1))
+            .filter(|&i| i < count)
+        else {
+            continue;
+        };
+        let description = AtlasDescription {
+            title: row.title,
+            summary: row.summary,
+        }
+        .normalized();
+        if let Some(description) = description {
+            if names[index].is_none() && titles.insert(description.title.to_lowercase()) {
+                names[index] = Some(description);
+            }
+        }
+    }
+    names
+}
+
+/// Names pending episodes, a few per request, for accounts with AI agreement.
+async fn name_pending_episodes(
+    conn: &mut PgConnection,
+    pool: &DbPool,
+    user_id: Option<Uuid>,
+    deadline: Instant,
+) -> Result<()> {
+    let limit = if user_id.is_some() {
+        AiUsageKind::WritingAtlasDescription.daily_limit() * EPISODE_BATCH as i64
+    } else {
+        EPISODE_PENDING_LIMIT
+    };
+    let mut by_user: Vec<(Uuid, Vec<PendingDescription>)> = Vec::new();
+    for job in episodes::pending_descriptions(conn, user_id, limit)? {
+        match by_user.last_mut() {
+            Some((user, jobs)) if *user == job.user_id => jobs.push(job),
+            _ => by_user.push((job.user_id, vec![job])),
+        }
+    }
+    let (mut described, mut deferred) = (0, 0);
+    'users: for (user_id, jobs) in by_user {
+        let user = User::find(&user_id, pool)
+            .map_err(|err| anyhow::anyhow!("Atlas user lookup failed ({})", err.status_code))?;
+        if !user.allows_ai_features() {
+            continue;
+        }
+        for batch in jobs.chunks(EPISODE_BATCH) {
+            if Instant::now() >= deadline {
+                break 'users;
+            }
+            let ids: Vec<_> = batch.iter().map(|job| job.id).collect();
+            if let Err(err) =
+                ensure_ai_usage_allowed(&user, None, AiUsageKind::WritingAtlasDescription, pool)
+            {
+                if err.status_code == 429 {
+                    deferred += episodes::defer_descriptions(conn, &ids)?;
+                    continue 'users;
+                }
+                if err.status_code == 403 {
+                    continue 'users;
+                }
+                anyhow::bail!("Atlas AI usage check failed ({})", err.status_code);
+            }
+            // Owner-, eligibility- and consent-scoped reads just before egress.
+            let mut sent = Vec::new();
+            let mut inputs = Vec::new();
+            for job in batch {
+                let excerpts = episodes::description_excerpts(conn, user_id, &job.representatives)?;
+                if excerpts.is_empty() {
+                    continue;
+                }
+                inputs.push(EpisodeNamingInput {
+                    id: format!("e{}", inputs.len() + 1),
+                    period: format!("{} to {}", job.started_on, job.ended_on),
+                    terms: &job.terms,
+                    excerpts,
+                });
+                sent.push(job);
+            }
+            if inputs.is_empty() {
+                continue;
+            }
+            let call_deadline = deadline.min(Instant::now() + REQUEST_TIMEOUT);
+            let names = match timeout_at(call_deadline, describe_episodes(&inputs, user.id)).await {
+                Ok(Ok(output)) => episode_names(sent.len(), output),
+                Err(_) if Instant::now() >= deadline => break 'users,
+                _ => (0..sent.len()).map(|_| None).collect(),
+            };
+            let mut failed = Vec::new();
+            for (job, name) in sent.into_iter().zip(names) {
+                match name {
+                    Some(name) => {
+                        described += usize::from(episodes::save_description(
+                            conn,
+                            job,
+                            &name.title,
+                            &name.summary,
+                        )?)
+                    }
+                    None => failed.push(job.id),
+                }
+            }
+            deferred += episodes::defer_descriptions(conn, &failed)?;
+        }
+    }
+    eprintln!("writing atlas OpenAI episodes: described={described} deferred={deferred}");
+    Ok(())
+}
+
 /// Run one bounded, account-scoped hosted description pass. Never embeds traces.
 pub async fn run(
     conn: &mut PgConnection,
@@ -293,6 +457,7 @@ pub async fn run(
     }
     let deadline = Instant::now() + budget;
     name_pending_domains(conn, pool, user_id, deadline).await?;
+    name_pending_episodes(conn, pool, user_id, deadline).await?;
     let Some(user_id) = user_id else {
         return Ok(());
     };

@@ -13,6 +13,7 @@ use crate::entities_v2::{
 
 pub(crate) const ATLAS_DESCRIPTION_CALL_NAME: &str = "Writing Atlas / Group Description";
 pub(crate) const ATLAS_DOMAIN_DESCRIPTION_CALL_NAME: &str = "Writing Atlas / Domain Descriptions";
+pub(crate) const ATLAS_EPISODE_DESCRIPTION_CALL_NAME: &str = "Writing Atlas / Episode Descriptions";
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -118,11 +119,12 @@ fn count_recent_ai_usage(
     if matches!(kind, AiUsageKind::WritingAtlasDescription) {
         let count = sql_query(
             "SELECT count(*)::bigint AS value FROM llm_calls WHERE user_id = $1
-             AND display_name IN ($2, $3) AND created_at >= NOW() - INTERVAL '24 hours'",
+             AND display_name IN ($2, $3, $4) AND created_at >= NOW() - INTERVAL '24 hours'",
         )
         .bind::<SqlUuid, _>(user_id)
         .bind::<Text, _>(ATLAS_DESCRIPTION_CALL_NAME)
         .bind::<Text, _>(ATLAS_DOMAIN_DESCRIPTION_CALL_NAME)
+        .bind::<Text, _>(ATLAS_EPISODE_DESCRIPTION_CALL_NAME)
         .get_result::<CountRow>(&mut conn)?;
         return Ok(count.value);
     }

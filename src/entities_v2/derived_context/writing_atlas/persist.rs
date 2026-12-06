@@ -14,6 +14,7 @@ use super::{
         AtlasDescription, AtlasDomain, AtlasResponse, AtlasSnapshot, FINE_GROUPING_REVISION,
         FINE_GROUP_LABEL_REVISION, MAX_CLUSTER_TRACES, MODEL_REVISION,
     },
+    passages,
 };
 use crate::entities_v2::error::{ErrorType, PpdcError};
 
@@ -150,6 +151,11 @@ pub(super) struct TraceInput {
     pub title: String,
     #[diesel(sql_type = Text)]
     pub content: String,
+    /// The whole text (up to passages::MAX_PASSAGE_SOURCE_CHARS) when
+    /// atlas_embedding_body shortened `content`: passages cover it all.
+    #[diesel(sql_type = Nullable<Text>)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_content: Option<String>,
 }
 
 #[derive(QueryableByName, Serialize)]
@@ -366,7 +372,8 @@ pub(super) fn missing(
 ) -> QueryResult<Vec<TraceInput>> {
     diesel::sql_query(
         "SELECT t.id, t.version_integer, left(coalesce(t.title, ''), 512) AS title,
-            atlas_embedding_body(t.content) AS content
+            atlas_embedding_body(t.content) AS content,
+            CASE WHEN char_length(t.content) > 20000 THEN left(t.content, $5) END AS full_content
          FROM writing_atlas_eligible_traces t JOIN writing_atlases a ON a.user_id = t.user_id
          WHERE t.user_id = $1 AND a.enrollment_id = $2 AND NOT EXISTS (
              SELECT 1 FROM trace_embeddings e WHERE e.trace_id = t.id AND e.model_revision = $3
@@ -377,6 +384,7 @@ pub(super) fn missing(
     .bind::<SqlUuid, _>(job.enrollment_id)
     .bind::<Text, _>(MODEL_REVISION)
     .bind::<BigInt, _>(limit)
+    .bind::<Integer, _>(passages::MAX_PASSAGE_SOURCE_CHARS)
     .load(conn)
 }
 
@@ -384,7 +392,7 @@ pub(super) fn save_embeddings(
     conn: &mut PgConnection,
     job: &Job,
     traces: &[TraceInput],
-    embeddings: Vec<Vec<f32>>,
+    embeddings: Vec<passages::EmbeddedTrace>,
 ) -> QueryResult<usize> {
     conn.transaction(|conn| {
         // Serialize revalidation with edits, deletes, and journal encryption.
@@ -414,7 +422,11 @@ pub(super) fn save_embeddings(
         }
 
         let mut saved = 0;
-        for (trace, embedding) in traces.iter().zip(embeddings) {
+        for (trace, embedded) in traces.iter().zip(embeddings) {
+            let passages::EmbeddedTrace {
+                vector: embedding,
+                passages,
+            } = embedded;
             saved += diesel::sql_query(
                 "INSERT INTO trace_embeddings (trace_id, user_id, source_version, model_revision, embedding)
                  SELECT t.id, t.user_id, $4, $5, $6
@@ -428,6 +440,8 @@ pub(super) fn save_embeddings(
             .bind::<SqlUuid, _>(job.enrollment_id).bind::<Integer, _>(trace.version_integer)
             .bind::<Text, _>(MODEL_REVISION).bind::<Array<Float4>, _>(embedding)
             .execute(conn)?;
+            // Only next to a current vector, which the statement above may have just replaced.
+            passages::insert(conn, trace.id, passages)?;
         }
         if saved > 0 {
             diesel::sql_query(

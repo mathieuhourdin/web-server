@@ -453,10 +453,14 @@ async fn one_warm_child_serves_threads_drafts_and_finalized_work() {
          def vec(row):\n\
          \x20   r = random.Random(hashlib.sha256((row['title'] + row['content']).encode()).hexdigest())\n\
          \x20   return [r.gauss(0, 1) for _ in range(1024)]\n\
+         def passages(row):\n\
+         \x20   text = row.get('full_content') or row['content']\n\
+         \x20   return {'vector': vec(row), 'passages': [{'start': 0, 'end': len(text), 'tokens': 3, 'vector': vec(row)}]}\n\
          for line in sys.stdin:\n\
          \x20   r = json.loads(line)\n\
-         \x20   assert r['op'] == 'embed', r['op']\n\
-         \x20   print(json.dumps([vec(row) for row in r['rows']]), flush=True)\n",
+         \x20   assert r['op'] in ('embed', 'embed_passages'), r['op']\n\
+         \x20   f = vec if r['op'] == 'embed' else passages\n\
+         \x20   print(json.dumps([f(row) for row in r['rows']]), flush=True)\n",
     )
     .unwrap();
     let opts = Options {
@@ -512,6 +516,35 @@ async fn one_warm_child_serves_threads_drafts_and_finalized_work() {
         "finalized traces only; drafts and threads stay out"
     );
     assert!(state.dirty);
+
+    #[derive(QueryableByName)]
+    struct Passages {
+        #[diesel(sql_type = BigInt)]
+        passages: i64,
+        #[diesel(sql_type = Text)]
+        vectors: String,
+    }
+    let passages = |conn: &mut PgConnection| -> Passages {
+        diesel::sql_query(
+            "SELECT (SELECT count(*) FROM trace_passages WHERE user_id = $1) AS passages,
+                (SELECT string_agg(embedding::text, ';' ORDER BY trace_id) FROM trace_embeddings WHERE user_id = $1) AS vectors",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(owner)
+        .get_result(conn)
+        .unwrap()
+    };
+    let saved = passages(&mut conn);
+    assert_eq!(saved.passages, 2, "finalized vectors are saved with their passages");
+    // Vectors from before passages existed are backfilled without being replaced.
+    conn.batch_execute(&format!("DELETE FROM trace_passages WHERE user_id = '{owner}'"))
+        .unwrap();
+    while pass(&mut conn, &opts, &cfg, &mut model).await.unwrap() {
+        passes += 1;
+        assert!(passes < 60);
+    }
+    let backfilled = passages(&mut conn);
+    assert_eq!(backfilled.passages, 2);
+    assert_eq!(backfilled.vectors, saved.vectors);
     std::fs::remove_dir_all(dir).ok();
 }
 

@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Extension, Query},
+    extract::{Extension, Path, Query},
     http::header,
     response::IntoResponse,
     Json,
@@ -13,7 +13,9 @@ use crate::{
     },
 };
 
-use super::{activity as analytics, persist, projection as layout};
+use uuid::Uuid;
+
+use super::{activity as analytics, episodes as episode_reads, persist, projection as layout};
 pub use analytics::ActivityQuery;
 pub use layout::ProjectionQuery;
 
@@ -61,6 +63,43 @@ pub async fn activity(
     let response = tokio::task::spawn_blocking(move || {
         let mut conn = pool.get()?;
         analytics::read(&mut conn, user_id, query)
+    })
+    .await
+    .map_err(|_| unavailable())??;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(response),
+    ))
+}
+
+/// `GET /me/writing_atlas/episodes`: the caller's episodes in display order.
+pub async fn episodes(
+    Extension(pool): Extension<DbPool>,
+    Extension(session): Extension<Session>,
+) -> Result<impl IntoResponse, PpdcError> {
+    let user_id = session.user_id.ok_or_else(PpdcError::unauthorized)?;
+    let response = tokio::task::spawn_blocking(move || {
+        let mut conn = pool.get()?;
+        episode_reads::list(&mut conn, user_id)
+    })
+    .await
+    .map_err(|_| unavailable())??;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(response),
+    ))
+}
+
+/// `GET /me/writing_atlas/episodes/:id`: one episode with its traces and passages.
+pub async fn episode(
+    Extension(pool): Extension<DbPool>,
+    Extension(session): Extension<Session>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, PpdcError> {
+    let user_id = session.user_id.ok_or_else(PpdcError::unauthorized)?;
+    let response = tokio::task::spawn_blocking(move || {
+        let mut conn = pool.get()?;
+        episode_reads::detail(&mut conn, user_id, id)
     })
     .await
     .map_err(|_| unavailable())??;

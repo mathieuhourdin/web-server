@@ -82,6 +82,98 @@ account's pending domains, using diverse representative excerpts and related
 group titles when available. Membership and links are usable while titles are
 pending; use `terms` for a fallback. No client action or new endpoint is needed.
 
+## Episodes
+
+```http
+GET /me/writing_atlas/episodes
+GET /me/writing_atlas/episodes/<episode-id>
+```
+
+An **episode** is a stretch of days or weeks during which the author kept
+coming back to one subject: passages close in meaning *and* in time. Episodes
+can overlap, and most everyday writing belongs to none. Private to the author,
+same eligibility as the Atlas (no generative AI needed, except for `title` and
+`summary`).
+
+```json
+{
+  "status": "ready",
+  "computed_at": "2026-12-06T03:10:00Z",
+  "time_scale_days": 28,
+  "episodes": [{
+    "id": "<uuid>", "started_on": "2026-03-02", "ended_on": "2026-03-29",
+    "sealed": true, "title": "Looking for a new flat", "summary": "…",
+    "fallback_title": "appartement", "terms": ["appartement", "visites"],
+    "trace_count": 11, "passage_count": 14,
+    "preview": {"trace_id": "<uuid>", "ordinal": 0, "excerpt": "…"}
+  }],
+  "entries": []
+}
+```
+
+- `episodes` come in **display order**: similar episodes next to each other
+  (same ordering method as `group_display_order`), not by date. Draw them on a
+  time axis with `started_on`/`ended_on`, one lane per row, or sort them by date
+  client-side. Display `title`, then `fallback_title`, then `terms`.
+- `sealed` episodes are settled and keep their `id` and description; the most
+  recent ones may still grow, merge or split on the next run. An episode that
+  continues with mostly the same traces keeps its `id`.
+- `status` is `pending` (passages or episodes not computed yet), `ready`, or
+  `too_few_traces`: with fewer than 24 traces there are no episodes, and
+  `entries` lists the traces in date order with a 280-character `preview`
+  (`trace_id`, `title`, `finalized_at`, `preview`).
+- `time_scale_days` is the time window used: 28 days, or 42 when the author
+  writes fewer than 5 traces a week (sparser writing needs a longer reach).
+
+The detail route returns the same fields plus `traces` in date order, each
+with `trace_id`, `title`, `finalized_at` and `passages`:
+`[{ordinal, centrality, representative, excerpt}]`, the parts of the trace that
+belong to the episode (excerpts of up to 700 characters; `centrality` is the
+cosine with the episode's center, `representative` marks the passages its
+description was written from). A missing or other user's episode returns 404;
+no Atlas: 404.
+
+How it is computed: finalized traces are cut into **passages** (the chunks of
+about 480 tokens the embedding model already reads; see below). A passage links
+to its 10 best passages of *other* traces by cosine similarity times a Gaussian
+time kernel exp(−Δt²/2T²), never more than 3T days apart; only mutual links are
+kept, and Leiden (CPM, resolution 0.05, fixed seed) finds the communities.
+Communities spanning fewer than 8 traces (down to 3 for sparse writing) are
+dropped. The writing-form dimensions (planning, future, past, narrative, lists,
+audience, dialogue, decision) are projected out first, so that episodes follow
+subjects rather than ways of writing; copies of a trace saved twice count as
+one. A trace's day is `finalized_at`, or an earlier explicit date (at most 150
+days before) in its title or first lines (`3 mars 2026`, `March 3, 2026`,
+`2026-03-03`), since backfilled entries are finalized long after they were
+written. Calibrated against a blind hand-made reference of one journal
+(`playground/pipeline/atlas/episodes.py`, `passage_sizes.py`, `sparse.py`).
+
+**Sealing.** Two passages more than 3T days apart never link, so once the
+newest passage is 3T days past an episode's end, nothing can join it: the
+episode is sealed and its passages are not clustered again. Each grouping run
+recomputes only the open window. Removing a trace (deletion, encryption, lost
+eligibility) deletes the episodes built on it at once and recomputes from
+scratch on the next run, as does a change in the settled past (a backdated
+trace) or in the method's settings; episodes that come back the same keep their
+id and description.
+
+Titles and summaries are generated like group descriptions (hosted, accounts
+with AI agreement only): one request names up to six episodes from up to four
+central passages each. A description is kept while the episode's
+representative passages are unchanged; revoking AI agreement clears them.
+
+### Passages
+
+Every finalized trace's text is stored as passages (`trace_passages`: character
+range in `traces.content`, token count, vector), whole text up to 80,000
+characters. The trace vector keeps its recipe (token-weighted mean of at most 8
+of these chunks, over `atlas_embedding_body`), so passages do not change any
+existing Atlas result. A passage lives exactly as long as its trace vector.
+Traces embedded before passages existed are backfilled by the embedding worker
+at the lowest priority, keeping their stored vector. Passages are meant to be
+shared by other features (search, highlights): they belong to the text index,
+not to one Atlas view.
+
 ## Projection
 
 `GET /me/writing_atlas/projection` requires `snapshot=<generated_at>` (RFC 3339,

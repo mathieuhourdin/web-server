@@ -16,11 +16,12 @@ use tokio::{
 
 use super::{
     affinities::Centroids,
+    episodes,
     model::{
         AtlasDescription, AtlasDomain, AtlasGroup, AtlasSnapshot, DomainGroupLink, UmapPoint,
         DIMENSIONS, MODEL_REVISION,
     },
-    persist,
+    passages, persist,
 };
 
 pub(super) const EMBEDDING_BATCH: i64 = 8;
@@ -88,12 +89,23 @@ impl ComputeWorker {
         op: &str,
         rows: &[Req],
     ) -> Result<Res> {
+        self.call_with::<Req, (), Res>(op, rows, None).await
+    }
+
+    pub(super) async fn call_with<Req: Serialize, P: Serialize, Res: DeserializeOwned>(
+        &mut self,
+        op: &str,
+        rows: &[Req],
+        params: Option<&P>,
+    ) -> Result<Res> {
         #[derive(Serialize)]
-        struct Request<'a, T> {
+        struct Request<'a, T, P> {
             op: &'a str,
             rows: &'a [T],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            params: Option<&'a P>,
         }
-        let mut payload = serde_json::to_vec(&Request { op, rows })?;
+        let mut payload = serde_json::to_vec(&Request { op, rows, params })?;
         payload.push(b'\n');
         self.process
             .stdin
@@ -169,16 +181,24 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
         let traces = if group_only {
             Vec::new()
         } else {
-            persist::missing(conn, &job, EMBEDDING_BATCH)?
+            passages::within_budget(persist::missing(conn, &job, EMBEDDING_BATCH)?)
         };
         if !traces.is_empty() {
-            let Ok(result) =
-                timeout_at(deadline, worker(&mut compute, opts)?.call("embed", &traces)).await
+            let rows: Vec<_> = traces.iter().map(passages::PassageRow::from).collect();
+            let Ok(result) = timeout_at(
+                deadline,
+                worker(&mut compute, opts)?.call("embed_passages", &rows),
+            )
+            .await
             else {
                 break;
             };
-            let embeddings: Vec<Vec<f32>> = result?;
-            ensure_embeddings(&embeddings, traces.len())?;
+            let embeddings: Vec<passages::EmbeddedTrace> = result?;
+            let lengths: Vec<_> = traces
+                .iter()
+                .map(persist::TraceInput::source_chars)
+                .collect();
+            passages::ensure_embedded(&embeddings, &lengths)?;
             embedded += persist::save_embeddings(conn, &job, &traces, embeddings)?;
             // Re-select the next user so a large backfill doesn't monopolize a run.
             continue;
@@ -271,6 +291,12 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
             persist::save_umap_attempt(conn, &job, generated_at, points.as_deref())?;
         }
     }
+    // Episodes after the Atlas: they only need saved passages, never the embedding model.
+    let episode_users = if Instant::now() < deadline {
+        episodes::run_pending(conn, opts, &mut compute, deadline).await?
+    } else {
+        0
+    };
     let budget_exhausted = Instant::now() >= deadline;
     if let Some(compute) = compute {
         if !budget_exhausted {
@@ -278,7 +304,7 @@ pub async fn run(conn: &mut PgConnection, opts: &Options) -> Result<()> {
         }
     }
     eprintln!(
-        "writing atlas: embedded={embedded} published={published} budget_exhausted={budget_exhausted}"
+        "writing atlas: embedded={embedded} published={published} episode_users={episode_users} budget_exhausted={budget_exhausted}"
     );
     Ok(())
 }
