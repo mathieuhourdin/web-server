@@ -631,11 +631,15 @@ fn build_trace_plume_notification(
         data.insert("actor_avatar_url".into(), avatar_url);
     }
     PushNotification {
-        title: format!("{actor_display_name} vous a laissé une plume"),
-        body: if trace_title.trim().is_empty() {
-            "Sur votre trace".into()
+        title: if actor_display_name.trim().is_empty() {
+            "Nouvelle plume".into()
         } else {
-            trace_title.to_string()
+            actor_display_name.to_string()
+        },
+        body: if trace_title.trim().is_empty() {
+            "🪶 vous a envoyé une plume pour votre trace".into()
+        } else {
+            format!("🪶 vous a envoyé une plume pour « {trace_title} »")
         },
         data,
         thread_id: Some(trace_id.to_string()),
@@ -1196,11 +1200,15 @@ mod tests {
         assert_eq!(payload.data["trace_title"], "Une promenade");
         assert_eq!(payload.data["url"], url);
         assert_eq!(payload.thread_id, Some(trace.to_string()));
-        assert_eq!(payload.title, "Mathieu vous a laissé une plume");
-        assert_eq!(payload.body, "Une promenade");
-        let untitled = build_trace_plume_notification(trace, " ", actor, "Mathieu", None, url);
-        assert_eq!(untitled.body, "Sur votre trace");
-        assert!(!untitled.data.contains_key("actor_avatar_url"));
+        assert_eq!(payload.title, "Mathieu");
+        assert_eq!(
+            payload.body,
+            "🪶 vous a envoyé une plume pour « Une promenade »"
+        );
+        let fallback = build_trace_plume_notification(trace, " ", actor, " ", None, url);
+        assert_eq!(fallback.title, "Nouvelle plume");
+        assert_eq!(fallback.body, "🪶 vous a envoyé une plume pour votre trace");
+        assert!(!fallback.data.contains_key("actor_avatar_url"));
     }
 
     #[test]
