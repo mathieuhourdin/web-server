@@ -120,10 +120,16 @@ async fn pilot_vector_search_ranks_only_eligible_traces_and_falls_back() {
         } else {
             format!("'{date}'")
         };
+        // `distant` is mostly about something else, with one passage on topic.
+        let content = if id == distant {
+            "Sans rapport. Mémoire de test"
+        } else {
+            "Mémoire de test"
+        };
         conn.batch_execute(&format!(
             "INSERT INTO traces(id,user_id,journal_id,title,subtitle,content,interaction_date,trace_type,
                  status,finalized_at,is_blank,is_encrypted,updated_at)
-             VALUES('{id}','{author}','{journal}','Archive','','Mémoire de test','{date}','USER_TRACE',
+             VALUES('{id}','{author}','{journal}','Archive','','{content}','{date}','USER_TRACE',
                  '{status}',{finalized},false,{is_encrypted},now())"
         )).unwrap();
         diesel::sql_query(
@@ -133,6 +139,27 @@ async fn pilot_vector_search_ranks_only_eligible_traces_and_falls_back() {
         .bind::<SqlUuid, _>(id)
         .bind::<SqlUuid, _>(author)
         .bind::<Text, _>(MODEL_REVISION)
+        .bind::<Array<Float4>, _>(embedding)
+        .execute(&mut conn)
+        .unwrap();
+    }
+    // Passages: `distant` has an off-topic opening and an on-topic passage;
+    // `near` has none yet, so its whole-trace vector stands in. The other
+    // user's on-topic passage must never be found.
+    for (trace, user, ordinal, start, end, embedding) in [
+        (distant, owner, 0, 0, 14, vector(0.0, 1.0)),
+        (distant, owner, 1, 14, 29, vector(1.0, 0.0)),
+        (outsider, other, 0, 0, 15, vector(1.0, 0.0)),
+    ] {
+        diesel::sql_query(
+            "INSERT INTO trace_passages(trace_id,ordinal,user_id,char_start,char_end,token_count,embedding)
+             VALUES($1,$2,$3,$4,$5,4,$6)",
+        )
+        .bind::<SqlUuid, _>(trace)
+        .bind::<diesel::sql_types::SmallInt, _>(ordinal)
+        .bind::<SqlUuid, _>(user)
+        .bind::<diesel::sql_types::Integer, _>(start)
+        .bind::<diesel::sql_types::Integer, _>(end)
         .bind::<Array<Float4>, _>(embedding)
         .execute(&mut conn)
         .unwrap();
@@ -178,9 +205,13 @@ async fn pilot_vector_search_ranks_only_eligible_traces_and_falls_back() {
     assert_eq!(response["mode"], "vector");
     let items = response["items"].as_array().unwrap();
     assert_eq!(items.len(), 2);
-    assert_eq!(items[0]["trace_id"], json!(near));
-    assert_eq!(items[1]["trace_id"], json!(distant));
-    assert!(items[0]["similarity"].as_f64().unwrap() > 0.9);
+    // Its best passage puts `distant` first, and the excerpt starts there.
+    assert_eq!(items[0]["trace_id"], json!(distant));
+    assert_eq!(items[0]["excerpt"], "Mémoire de test");
+    assert!(items[0]["similarity"].as_f64().unwrap() > 0.999);
+    assert_eq!(items[1]["trace_id"], json!(near));
+    assert_eq!(items[1]["excerpt"], "Mémoire de test");
+    assert!(items[1]["similarity"].as_f64().unwrap() > 0.9);
 
     let response = search(
         &pool,

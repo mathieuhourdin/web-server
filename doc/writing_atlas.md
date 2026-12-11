@@ -340,13 +340,16 @@ accepts 1–20.
 }
 ```
 
-Vector mode ranks compatible saved whole-trace embeddings by exact cosine
-similarity; it does not depend on a published Atlas or re-embed documents.
+Vector mode ranks each trace by its closest stored passage (exact cosine
+similarity with the query), so a long trace is found by one paragraph on the
+subject. The excerpt then starts at that passage. A trace whose passages are not
+stored yet is ranked by its whole-trace embedding instead, with its opening as
+the excerpt. It does not depend on a published Atlas or re-embed documents.
 If the embedding endpoint is unset, fails, or exceeds its 800 ms request
 budget, or usable vectors or pgvector are absent, Hupo searches locally by
 keyword instead. `mode` is then `keyword`, and `similarity` is omitted.
-Both modes return at most 280 characters from the start of each trace, not
-its full body. Auth is the usual user session. Non-pilot accounts get 404,
+Both modes return at most 280 characters of each trace, not its full body:
+from the matching passage in vector mode, from the start in keyword mode. Auth is the usual user session. Non-pilot accounts get 404,
 accounts disabled for Atlas get 403, and saturated lookups get 503.
 
 Set `TRACE_VECTOR_SEARCH_PILOT_USER_ID` to enable the pilot for that user.

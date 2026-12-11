@@ -92,20 +92,44 @@ struct VectorFlag {
     has_vectors: bool,
 }
 
+/// Ranks traces by their closest passage: a trace matches when one of its
+/// passages is about the query, even if the rest of it is about other things.
+/// The excerpt starts at that passage. A trace whose passages are not stored
+/// yet is ranked by its whole-trace vector, with its opening as the excerpt.
 pub(super) fn vector_search(
     conn: &mut PgConnection,
     query: &[f32],
     filters: &SearchFilters,
 ) -> QueryResult<Vec<SearchHit>> {
     let mut hits = diesel::sql_query(format!(
-        "SELECT t.id AS trace_id, x.journal_id, coalesce(t.title,'') AS title,
-                t.finalized_at, left(t.content,280) AS excerpt,
-                (1.0-(e.embedding::vector <=> $5::real[]::vector))::float8 AS similarity
-         FROM writing_atlas_eligible_traces t JOIN traces x ON x.id=t.id
-         JOIN journals j ON j.id=x.journal_id
-         JOIN trace_embeddings e ON e.trace_id=t.id AND e.user_id=t.user_id
-         WHERE {SCOPE} AND e.model_revision=$6
-         ORDER BY e.embedding::vector <=> $5::real[]::vector, t.finalized_at DESC, t.id
+        "WITH q AS (SELECT $5::real[]::vector AS v),
+         scope AS (
+             SELECT t.id, x.journal_id, coalesce(t.title,'') AS title, t.finalized_at, t.content,
+                    e.embedding
+             FROM writing_atlas_eligible_traces t JOIN traces x ON x.id=t.id
+             JOIN journals j ON j.id=x.journal_id
+             JOIN trace_embeddings e ON e.trace_id=t.id AND e.user_id=t.user_id
+             WHERE {SCOPE} AND e.model_revision=$6),
+         scored AS (
+             SELECT p.trace_id, p.char_start, p.char_end,
+                    (1.0-(p.embedding::vector <=> q.v))::float8 AS similarity
+             FROM trace_passages p JOIN scope s ON s.id=p.trace_id CROSS JOIN q
+             WHERE p.user_id=$1
+             UNION ALL
+             SELECT s.id, NULL, NULL, (1.0-(s.embedding::vector <=> q.v))::float8
+             FROM scope s CROSS JOIN q
+             WHERE NOT EXISTS (SELECT 1 FROM trace_passages p WHERE p.trace_id=s.id)),
+         best AS (
+             -- Zero vectors give NaN, which would sort first.
+             SELECT DISTINCT ON (trace_id) * FROM scored WHERE similarity <> 'NaN'::float8
+             ORDER BY trace_id, similarity DESC, char_start)
+         SELECT s.id AS trace_id, s.journal_id, s.title, s.finalized_at,
+                CASE WHEN b.char_start IS NULL THEN left(s.content,280)
+                     ELSE substring(s.content from b.char_start+1 for least(280, b.char_end-b.char_start))
+                END AS excerpt,
+                b.similarity
+         FROM best b JOIN scope s ON s.id=b.trace_id
+         ORDER BY b.similarity DESC, s.finalized_at DESC, s.id
          LIMIT $7"
     ))
     .bind::<SqlUuid, _>(filters.user_id)
