@@ -1,0 +1,5 @@
+# For loopback-only integration tests. Never use as a public issuer listener.
+services:
+  issuer:
+    ports:
+      - "127.0.0.1:${HUPO_OAUTH_LOCAL_PORT:-18081}:8080"

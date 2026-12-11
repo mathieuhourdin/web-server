@@ -1,0 +1,41 @@
+# Optional query encoder. Attach only the API and this service to the internal
+# network; there is no public port, database URL, or model-provider credential.
+services:
+  web-server:
+    networks:
+      default:
+      atlas-query:
+    environment:
+      TRACE_VECTOR_EMBEDDING_URL: http://writing-atlas-queries:8080/embed
+  writing-atlas-queries:
+    image: hupo-writing-atlas:local
+    entrypoint: ["/opt/atlas/bin/python", "/opt/writing-atlas/query_server.py"]
+    networks:
+      atlas-query:
+    cpus: "${WRITING_ATLAS_QUERY_CPUS:-0.5}"
+    mem_limit: "${WRITING_ATLAS_QUERY_MEMORY:-4g}"
+    memswap_limit: "${WRITING_ATLAS_QUERY_MEMORY:-4g}"
+    pids_limit: 64
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=32m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    environment:
+      WRITING_ATLAS_MODEL_PATH: /models/bge-m3
+    volumes:
+      - type: bind
+        source: "${WRITING_ATLAS_MODEL_PATH:?Set the path to the pinned BGE-M3 model files}"
+        target: /models/bge-m3
+        read_only: true
+        bind:
+          create_host_path: false
+    logging:
+      driver: json-file
+      options:
+        max-size: "2m"
+        max-file: "2"
+networks:
+  atlas-query:
+    internal: true

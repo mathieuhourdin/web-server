@@ -302,6 +302,64 @@ only finalized traces from the current Atlas; a draft is never a candidate.
 Finalized sources never include `draft_embedding`.
 - Unauthenticated: 401. Missing or not the author: 404. Atlas unavailable for the account: 403.
 
+## Vector search pilot
+
+`POST /traces/vector_search` is read-only and available to a single configured
+Hupo account. It searches that account's own finalized, non-blank, unencrypted
+traces in its own unencrypted journals. Drafts and other authors' traces never
+enter either search path.
+
+```json
+{
+  "query": "transmission des savoirs",
+  "journal_ids": ["<journal-uuid>"],
+  "from": "2026-01-01T00:00:00Z",
+  "to": "2027-01-01T00:00:00Z",
+  "limit": 10
+}
+```
+
+Only `query` is required (1–400 characters after trimming). Up to 32 journal
+IDs are accepted; omit the filter for all eligible journals, or send an empty
+array to match none. The optional time range is on `finalized_at` (`from`
+inclusive, `to` exclusive, RFC 3339). The top-K limit defaults to 10 and
+accepts 1–20.
+
+```json
+{
+  "mode": "vector",
+  "items": [{
+    "trace_id": "<trace-uuid>",
+    "journal_id": "<journal-uuid>",
+    "title": "Notes de lecture",
+    "finalized_at": "2026-11-29T18:52:22Z",
+    "excerpt": "Le texte commence ici…",
+    "url": "https://app.hupo.fr/traces/<trace-uuid>",
+    "similarity": 0.81
+  }]
+}
+```
+
+Vector mode ranks compatible saved whole-trace embeddings by exact cosine
+similarity; it does not depend on a published Atlas or re-embed documents.
+If the embedding endpoint is unset, fails, or exceeds its 800 ms request
+budget, or usable vectors or pgvector are absent, Hupo searches locally by
+keyword instead. `mode` is then `keyword`, and `similarity` is omitted.
+Both modes return at most 280 characters from the start of each trace, not
+its full body. Auth is the usual user session. Non-pilot accounts get 404,
+accounts disabled for Atlas get 403, and saturated lookups get 503.
+
+Set `TRACE_VECTOR_SEARCH_PILOT_USER_ID` to enable the pilot for that user.
+To turn on vector mode, start the private query worker from
+`ops/writing-atlas/query-worker.compose.yml` with the same pinned
+`BAAI/bge-m3` weights used by Atlas. The override points
+`TRACE_VECTOR_EMBEDDING_URL` at the private Docker endpoint. For local
+development the API also accepts a loopback `/embed` endpoint; arbitrary
+external hostnames are rejected. Only the query goes to the local encoder;
+trace content and stored vectors are not sent. Hupo logs timings and counts,
+not the query or encoder response. The separate [MCP pilot](hupo_mcp.md)
+can use the same search implementation with its own OAuth access check.
+
 ## Closest groups or domains to a trace
 
 `GET /traces/:id/atlas_affinities?kind=group&limit=5`

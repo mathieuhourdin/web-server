@@ -247,6 +247,12 @@ pub fn create_router() -> Router {
 
     let traces_router = Router::new()
         .api_route("/traces", "/related", post(writing_atlas::similar_traces::post))
+        .api_route(
+            "/traces",
+            "/vector_search",
+            post(writing_atlas::vector_search::post)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
+        )
         .api_route("/traces", "/:id/related", get(writing_atlas::related::get))
         .api_route(
             "/traces",
@@ -1199,6 +1205,8 @@ pub fn create_router() -> Router {
         .api_route("", "/", get(root_handler))
         .layer(from_fn(automation::gate))
         .layer(from_fn(sessions_service::add_session_to_request))
+        // OAuth credentials must never be treated as application sessions.
+        .merge(crate::entities_v2::platform_infra::mcp::router())
         // Layers run outside-in: establish correlation/timing before authentication.
         .layer(from_fn(logging::request_context_middleware))
         .nest_service("/public", ServeDir::new("public"))

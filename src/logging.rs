@@ -143,7 +143,13 @@ fn is_work_analyzer_target(target: &str) -> bool {
 }
 
 fn is_app_target(target: &str) -> bool {
-    !is_work_analyzer_target(target)
+    !is_work_analyzer_target(target) && !is_mcp_sdk_target(target)
+}
+
+fn is_mcp_sdk_target(target: &str) -> bool {
+    // The SDK can emit raw tool messages in trace logs. Hupo only logs the
+    // outer HTTP request metadata, never journal contents or MCP tool inputs.
+    target == "rmcp" || target.starts_with("rmcp::")
 }
 
 fn build_json_layer<S, W>(
@@ -186,7 +192,8 @@ pub fn init_tracing() {
 
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 
-    let stdout_layer = build_json_layer(std::io::stdout);
+    let stdout_layer = build_json_layer(std::io::stdout)
+        .with_filter(filter_fn(|metadata| !is_mcp_sdk_target(metadata.target())));
 
     let work_analyzer_file_layer =
         build_json_layer(work_analyzer_non_blocking).with_filter(filter_fn(|metadata| {

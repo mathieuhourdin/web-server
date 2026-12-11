@@ -14,3 +14,5 @@ pub mod related;
 pub mod routes;
 pub(crate) mod similar_traces;
 mod sources;
+pub(crate) mod vector_search;
+pub(crate) use model::MODEL_REVISION as EMBEDDING_MODEL_REVISION;

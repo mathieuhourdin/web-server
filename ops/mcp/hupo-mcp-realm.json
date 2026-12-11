@@ -1,0 +1,99 @@
+{
+  "realm": "hupo-mcp",
+  "displayName": "Hupo private connector",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "accessCodeLifespan": 60,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 28800,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "clientScopes": [
+    {
+      "name": "hupo:read",
+      "description": "Read your finalized, unencrypted Hupo writing",
+      "protocol": "openid-connect",
+      "attributes": {
+        "display.on.consent.screen": "true",
+        "consent.screen.text": "Read your finalized, unencrypted Hupo writing",
+        "include.in.token.scope": "true"
+      }
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "${HUPO_OAUTH_CONNECTOR_ID}",
+      "name": "ChatGPT",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${HUPO_OAUTH_CONNECTOR_SECRET}",
+      "publicClient": false,
+      "consentRequired": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["${HUPO_OAUTH_REDIRECT}"],
+      "webOrigins": [],
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [],
+      "optionalClientScopes": ["hupo:read"],
+      "attributes": {"pkce.code.challenge.method": "S256"},
+      "protocolMappers": [
+        {
+          "name": "Stable pilot subject",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "config": {"access.token.claim": "true", "introspection.token.claim": "true"}
+        },
+        {
+          "name": "Hupo MCP resource",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "${HUPO_MCP_URL}",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "${HUPO_MCP_URL}",
+      "name": "Hupo MCP token verifier",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${HUPO_MCP_INTROSPECTION_SECRET}",
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [],
+      "optionalClientScopes": [],
+      "attributes": {"resource_url": "${HUPO_MCP_URL}"}
+    }
+  ],
+  "users": [
+    {
+      "id": "${HUPO_OAUTH_PILOT_SUBJECT}",
+      "username": "hupo-pilot",
+      "firstName": "Hupo",
+      "lastName": "Pilot",
+      "email": "hupo-mcp-pilot@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "requiredActions": [],
+      "credentials": [{"type": "password", "value": "${HUPO_OAUTH_PILOT_PASSWORD}", "temporary": false}]
+    }
+  ]
+}

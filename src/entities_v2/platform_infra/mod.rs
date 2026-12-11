@@ -7,6 +7,7 @@ pub mod external_auth;
 pub mod health;
 pub mod llm_call;
 pub mod mailer;
+pub(crate) mod mcp;
 pub mod notification;
 pub mod platform_settings;
 pub mod push;

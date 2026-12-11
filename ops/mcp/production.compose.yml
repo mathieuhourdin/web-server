@@ -1,0 +1,10 @@
+# Join the existing reverse proxy's network without recreating that proxy.
+services:
+  issuer:
+    environment:
+      KC_PROXY_TRUSTED_ADDRESSES: ${HUPO_OAUTH_PROXY_CIDR:?Set the CIDR of the trusted Nginx Docker network}
+
+networks:
+  edge:
+    external: true
+    name: ${HUPO_OAUTH_EDGE_NETWORK:?Set the existing Nginx Docker network}

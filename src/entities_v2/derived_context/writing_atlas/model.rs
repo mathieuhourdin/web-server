@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub(super) const MODEL_REVISION: &str = "BAAI/bge-m3@5617a9f61b028005a4858fdac845db406aefb181/v1";
+pub(crate) const MODEL_REVISION: &str = "BAAI/bge-m3@5617a9f61b028005a4858fdac845db406aefb181/v1";
 pub(super) const DIMENSIONS: usize = 1024;
 pub(super) const FINE_GROUPING_REVISION: &str = "hdbscan+residual-leiden/v1";
 pub(super) const FINE_GROUP_LABEL_REVISION: &str = "body-support/v1";

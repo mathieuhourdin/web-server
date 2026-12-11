@@ -1,0 +1,70 @@
+services:
+  issuer:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+    command: ["start", "--import-realm"]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://hupo-mcp-postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${HUPO_OAUTH_DB_PASSWORD:?Set a private database password}
+      KC_HOSTNAME: ${HUPO_OAUTH_ORIGIN:?Set the issuer origin, without a path}/hupo-oauth
+      KC_HTTP_RELATIVE_PATH: /hupo-oauth
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_CACHE: local
+      KC_FEATURES: resource-indicators
+      JAVA_OPTS_KC_HEAP: "-XX:InitialRAMPercentage=20 -XX:MaxRAMPercentage=55"
+      HUPO_MCP_URL: ${HUPO_MCP_URL:?Set the exact MCP URL}
+      HUPO_OAUTH_CONNECTOR_ID: ${HUPO_OAUTH_CONNECTOR_ID:-hupo-chatgpt}
+      HUPO_OAUTH_CONNECTOR_SECRET: ${HUPO_OAUTH_CONNECTOR_SECRET:?Set a connector secret}
+      HUPO_OAUTH_REDIRECT: ${HUPO_OAUTH_REDIRECT:?Set the exact connector redirect URI}
+      HUPO_MCP_INTROSPECTION_SECRET: ${HUPO_MCP_INTROSPECTION_SECRET:?Set an introspection secret}
+      HUPO_OAUTH_PILOT_SUBJECT: ${HUPO_OAUTH_PILOT_SUBJECT:?Set the pilot's stable subject UUID}
+      HUPO_OAUTH_PILOT_PASSWORD: ${HUPO_OAUTH_PILOT_PASSWORD:?Set the private pilot password}
+    networks:
+      edge:
+        aliases: [hupo-mcp-issuer]
+      issuer-db:
+    volumes:
+      - ./hupo-mcp-realm.json:/opt/keycloak/data/import/hupo-mcp-realm.json:ro
+    mem_limit: 1g
+    cpus: 1
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${HUPO_OAUTH_DB_PASSWORD:?Set a private database password}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "keycloak", "-d", "keycloak"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    volumes:
+      - database:/var/lib/postgresql/data
+    networks:
+      issuer-db:
+        aliases: [hupo-mcp-postgres]
+    mem_limit: 256m
+    cpus: 0.25
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+
+networks:
+  edge:
+  issuer-db:
+    internal: true
+
+volumes:
+  database:
