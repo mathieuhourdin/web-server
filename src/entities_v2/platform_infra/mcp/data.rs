@@ -206,23 +206,26 @@ pub(super) fn thread(
 }
 
 // The snapshot includes corpus-derived labels and nested data (including
-// private vectors). Return only selected descriptive fields, and withhold the
-// snapshot if any source is no longer in scope.
+// private vectors). Return only selected descriptive fields. Withhold the
+// snapshot if any of its sources is no longer in the Atlas, and each group or
+// domain whose labels were derived from a trace outside this scope (such as
+// a complement written on someone else's trace).
 const ATLAS: &str = "
     SELECT a.snapshot, a.generated_at FROM writing_atlases a
     WHERE a.user_id=$1 AND a.snapshot IS NOT NULL AND a.generated_at IS NOT NULL
-      AND (
-        SELECT count(*) FROM (
-            SELECT jsonb_array_elements_text(g->'trace_ids') id FROM jsonb_array_elements(a.snapshot->'groups') g
-            UNION
-            SELECT jsonb_array_elements_text(a.snapshot->'ungrouped_trace_ids') id
-        ) member JOIN eligible e ON e.id=member.id::uuid
-      )=(a.snapshot->>'included_trace_count')::bigint
       AND NOT EXISTS (
-          SELECT 1 FROM jsonb_array_elements(a.snapshot->'domains') d,
-              jsonb_array_elements_text(d->'trace_ids') member(id)
-          WHERE NOT EXISTS (SELECT 1 FROM eligible e WHERE e.id=member.id::uuid)
+        SELECT 1 FROM (
+            SELECT jsonb_array_elements_text(g->'trace_ids') FROM jsonb_array_elements(a.snapshot->'groups') g
+            UNION SELECT jsonb_array_elements_text(d->'trace_ids') FROM jsonb_array_elements(a.snapshot->'domains') d
+            UNION SELECT jsonb_array_elements_text(a.snapshot->'ungrouped_trace_ids')
+        ) member(id)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM writing_atlas_eligible_traces w WHERE w.id=member.id::uuid AND w.user_id=$1)
       )";
+
+const THEME_IN_SCOPE: &str = "NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements_text(g->'trace_ids') member(id)
+    WHERE NOT EXISTS (SELECT 1 FROM eligible e WHERE e.id=member.id::uuid))";
 
 const THEME_FIELDS: &str = "jsonb_build_object('id',g->>'id','generated_at',a.generated_at,
     'title',coalesce(g->>'title',g->>'fallback_title'),'summary',g->>'summary',
@@ -238,6 +241,7 @@ pub(super) fn themes(
         "WITH eligible AS ({SCOPE}), atlas AS ({ATLAS})
          SELECT {THEME_FIELDS} AS value FROM atlas a
          CROSS JOIN LATERAL jsonb_array_elements(a.snapshot->$2) WITH ORDINALITY AS g(g,position)
+         WHERE {THEME_IN_SCOPE}
          ORDER BY position LIMIT $3 OFFSET $4"
     ))
     .bind::<SqlUuid, _>(owner)
@@ -260,7 +264,7 @@ pub(super) fn theme(
         "WITH eligible AS ({SCOPE}), atlas AS ({ATLAS}),
          theme AS (SELECT g, a.generated_at FROM atlas a
          CROSS JOIN LATERAL jsonb_array_elements(a.snapshot->$2) AS g
-         WHERE g->>'id'=$3 AND a.generated_at=$4)"
+         WHERE g->>'id'=$3 AND a.generated_at=$4 AND {THEME_IN_SCOPE})"
     );
     let data = diesel::sql_query(format!(
         "{base} SELECT {THEME_FIELDS} AS value FROM theme a"

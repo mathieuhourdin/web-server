@@ -74,7 +74,7 @@ async fn oauth_transport_and_read_tools_are_scoped_to_the_pilot() {
     conn.batch_execute("CREATE EXTENSION IF NOT EXISTS vector")
         .unwrap();
 
-    let [owner, other, journal, foreign, trace, second, outsider, draft, private, episode] =
+    let [owner, other, journal, foreign, trace, second, outsider, draft, private, episode, reply] =
         std::array::from_fn(|_| Uuid::new_v4());
     let snapshot = "2026-12-11T12:00:00Z";
     conn.batch_execute(&format!(
@@ -96,6 +96,11 @@ async fn oauth_transport_and_read_tools_are_scoped_to_the_pilot() {
             'USER_TRACE','DRAFT',NULL,false,false,NULL,now()),
            ('{private}','{owner}','{journal}','Encrypted','','Encrypted notes','2026-12-01',
             'USER_TRACE','FINALIZED','2026-12-01',false,true,NULL,now());
+         -- The pilot's reply on someone else's trace: in the Atlas, out of MCP scope.
+         INSERT INTO traces(id,user_id,journal_id,parent_trace_id,complement_audience_mode,title,subtitle,
+            content,interaction_date,trace_type,status,finalized_at,is_blank,is_encrypted,updated_at)
+         VALUES ('{reply}','{owner}',NULL,'{outsider}','PARENT','Reply','','Reply notes','2026-12-01',
+            'TRACE_COMPLEMENT','FINALIZED','2026-12-01',false,false,now());
          INSERT INTO trace_embeddings(trace_id,user_id,source_version,model_revision,embedding)
          SELECT id,user_id,1,'{model}',ARRAY[1::real]||array_fill(0::real,ARRAY[1023])
          FROM traces WHERE id IN ('{trace}','{second}','{outsider}');
@@ -115,9 +120,10 @@ async fn oauth_transport_and_read_tools_are_scoped_to_the_pilot() {
         .bind::<SqlUuid, _>(owner)
         .bind::<Text, _>(snapshot)
         .bind::<diesel::sql_types::Jsonb, _>(json!({
-            "included_trace_count": 2, "ungrouped_trace_ids":[],
-            "groups": [{"id":"g_01","fallback_title":"Local theme","trace_ids":[trace,second]}],
-            "domains": [{"id":"d_01","trace_ids":[trace,second]}],
+            "included_trace_count": 3, "ungrouped_trace_ids":[],
+            "groups": [{"id":"g_01","fallback_title":"Local theme","trace_ids":[trace,second]},
+                       {"id":"g_02","fallback_title":"Reply theme","trace_ids":[reply]}],
+            "domains": [{"id":"d_01","trace_ids":[trace,second]},{"id":"d_02","trace_ids":[reply]}],
             "centroids": {"private_fixture":"never exposed"}
         }))
         .execute(&mut conn).unwrap();
@@ -242,6 +248,7 @@ async fn oauth_transport_and_read_tools_are_scoped_to_the_pilot() {
             json!(0),
         ),
         ("list_themes", json!({"kind":"domain"}), json!(1)),
+        ("list_themes", json!({"kind":"group"}), json!(1)),
         (
             "get_theme",
             json!({"kind":"group","id":"g_01","generated_at":snapshot}),
@@ -262,7 +269,18 @@ async fn oauth_transport_and_read_tools_are_scoped_to_the_pilot() {
         };
         assert_eq!(actual, expected, "{name}");
     }
-    for id in [outsider, draft, private] {
+    let result = call(
+        &client,
+        &resource,
+        "get_theme",
+        json!({"kind":"group","id":"g_02","generated_at":snapshot}),
+    )
+    .await;
+    assert_eq!(
+        result["isError"], true,
+        "a theme with an out-of-scope trace"
+    );
+    for id in [outsider, draft, private, reply] {
         let result = call(&client, &resource, "get_trace", json!({"trace_id":id})).await;
         assert_eq!(result["isError"], true);
         assert!(result["structuredContent"].is_null());
