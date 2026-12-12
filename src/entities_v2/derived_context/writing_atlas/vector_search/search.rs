@@ -92,10 +92,18 @@ struct VectorFlag {
     has_vectors: bool,
 }
 
+/// A passage after the first with fewer tokens than this is the remainder of
+/// chunking (a few words embedded alone). Its vector is noise, and the
+/// passages before it already cover that text. The first passage always
+/// counts: it also embeds the title.
+const MIN_TAIL_TOKENS: i32 = 16;
+const EXCERPT_CHARS: i32 = 280;
+
 /// Ranks traces by their closest passage: a trace matches when one of its
 /// passages is about the query, even if the rest of it is about other things.
-/// The excerpt starts at that passage. A trace whose passages are not stored
-/// yet is ranked by its whole-trace vector, with its opening as the excerpt.
+/// The excerpt is a full window from that passage (moved back near the end of
+/// the trace). A trace whose passages are not stored yet is ranked by its
+/// whole-trace vector, with its opening as the excerpt.
 pub(super) fn vector_search(
     conn: &mut PgConnection,
     query: &[f32],
@@ -114,7 +122,7 @@ pub(super) fn vector_search(
              SELECT p.trace_id, p.char_start, p.char_end,
                     (1.0-(p.embedding::vector <=> q.v))::float8 AS similarity
              FROM trace_passages p JOIN scope s ON s.id=p.trace_id CROSS JOIN q
-             WHERE p.user_id=$1
+             WHERE p.user_id=$1 AND (p.ordinal=0 OR p.token_count>={MIN_TAIL_TOKENS})
              UNION ALL
              SELECT s.id, NULL, NULL, (1.0-(s.embedding::vector <=> q.v))::float8
              FROM scope s CROSS JOIN q
@@ -124,9 +132,9 @@ pub(super) fn vector_search(
              SELECT DISTINCT ON (trace_id) * FROM scored WHERE similarity <> 'NaN'::float8
              ORDER BY trace_id, similarity DESC, char_start)
          SELECT s.id AS trace_id, s.journal_id, s.title, s.finalized_at,
-                CASE WHEN b.char_start IS NULL THEN left(s.content,280)
-                     ELSE substring(s.content from b.char_start+1 for least(280, b.char_end-b.char_start))
-                END AS excerpt,
+                substring(s.content
+                    from greatest(0, least(coalesce(b.char_start,0), char_length(s.content)-{EXCERPT_CHARS}))+1
+                    for {EXCERPT_CHARS}) AS excerpt,
                 b.similarity
          FROM best b JOIN scope s ON s.id=b.trace_id
          ORDER BY b.similarity DESC, s.finalized_at DESC, s.id

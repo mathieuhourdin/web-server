@@ -53,8 +53,9 @@ async fn pilot_vector_search_ranks_only_eligible_traces_and_falls_back() {
         .unwrap();
     let mut conn = pool.get().unwrap();
     conn.run_pending_migrations(MIGRATIONS).unwrap();
-    let [owner, other, primary, secondary, foreign, near, distant, outsider, draft, encrypted] =
+    let [owner, other, primary, secondary, foreign, near, distant, outsider, draft, encrypted, tail] =
         std::array::from_fn(|_| Uuid::new_v4());
+    let filler = "Sans rapport. ".repeat(25);
     for user in [owner, other] {
         conn.batch_execute(&format!(
             "INSERT INTO users(id,email,first_name,last_name,handle,password,updated_at,ai_features_enabled)
@@ -69,6 +70,15 @@ async fn pilot_vector_search_ranks_only_eligible_traces_and_falls_back() {
         .unwrap();
     }
     for (id, author, journal, status, date, is_encrypted, embedding) in [
+        (
+            tail,
+            owner,
+            primary,
+            "FINALIZED",
+            "2026-01-01",
+            false,
+            vector(0.0, 1.0),
+        ),
         (
             near,
             owner,
@@ -122,9 +132,11 @@ async fn pilot_vector_search_ranks_only_eligible_traces_and_falls_back() {
         };
         // `distant` is mostly about something else, with one passage on topic.
         let content = if id == distant {
-            "Sans rapport. Mémoire de test"
+            format!("{filler}Mémoire de test")
+        } else if id == tail {
+            "Sans rapport. Fin.".to_owned()
         } else {
-            "Mémoire de test"
+            "Mémoire de test".to_owned()
         };
         conn.batch_execute(&format!(
             "INSERT INTO traces(id,user_id,journal_id,title,subtitle,content,interaction_date,trace_type,
@@ -144,22 +156,26 @@ async fn pilot_vector_search_ranks_only_eligible_traces_and_falls_back() {
         .unwrap();
     }
     // Passages: `distant` has an off-topic opening and an on-topic passage;
-    // `near` has none yet, so its whole-trace vector stands in. The other
+    // `near` has none yet, so its whole-trace vector stands in. `tail` is on
+    // topic only in a 3-token remainder, which must not count. The other
     // user's on-topic passage must never be found.
-    for (trace, user, ordinal, start, end, embedding) in [
-        (distant, owner, 0, 0, 14, vector(0.0, 1.0)),
-        (distant, owner, 1, 14, 29, vector(1.0, 0.0)),
-        (outsider, other, 0, 0, 15, vector(1.0, 0.0)),
+    for (trace, user, ordinal, start, end, tokens, embedding) in [
+        (distant, owner, 0, 0, 350, 80, vector(0.0, 1.0)),
+        (distant, owner, 1, 350, 365, 20, vector(1.0, 0.0)),
+        (tail, owner, 0, 0, 14, 40, vector(0.0, 1.0)),
+        (tail, owner, 1, 14, 18, 3, vector(1.0, 0.0)),
+        (outsider, other, 0, 0, 15, 4, vector(1.0, 0.0)),
     ] {
         diesel::sql_query(
             "INSERT INTO trace_passages(trace_id,ordinal,user_id,char_start,char_end,token_count,embedding)
-             VALUES($1,$2,$3,$4,$5,4,$6)",
+             VALUES($1,$2,$3,$4,$5,$6,$7)",
         )
         .bind::<SqlUuid, _>(trace)
         .bind::<diesel::sql_types::SmallInt, _>(ordinal)
         .bind::<SqlUuid, _>(user)
         .bind::<diesel::sql_types::Integer, _>(start)
         .bind::<diesel::sql_types::Integer, _>(end)
+        .bind::<diesel::sql_types::Integer, _>(tokens)
         .bind::<Array<Float4>, _>(embedding)
         .execute(&mut conn)
         .unwrap();
@@ -204,14 +220,20 @@ async fn pilot_vector_search_ranks_only_eligible_traces_and_falls_back() {
     let response = search(&pool, owner, request.clone()).await;
     assert_eq!(response["mode"], "vector");
     let items = response["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2);
-    // Its best passage puts `distant` first, and the excerpt starts there.
+    assert_eq!(items.len(), 3);
+    // Its best passage puts `distant` first. The passage is at the end, so the
+    // 280-character excerpt window is moved back to end with it.
     assert_eq!(items[0]["trace_id"], json!(distant));
-    assert_eq!(items[0]["excerpt"], "Mémoire de test");
+    let excerpt = items[0]["excerpt"].as_str().unwrap();
+    assert_eq!(excerpt.chars().count(), 280);
+    assert!(excerpt.ends_with("Mémoire de test"));
     assert!(items[0]["similarity"].as_f64().unwrap() > 0.999);
     assert_eq!(items[1]["trace_id"], json!(near));
     assert_eq!(items[1]["excerpt"], "Mémoire de test");
     assert!(items[1]["similarity"].as_f64().unwrap() > 0.9);
+    // The on-topic remainder of `tail` is ignored; its opening ranks it.
+    assert_eq!(items[2]["trace_id"], json!(tail));
+    assert!(items[2]["similarity"].as_f64().unwrap() < 0.1);
 
     let response = search(
         &pool,
