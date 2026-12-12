@@ -74,8 +74,9 @@ async fn oauth_transport_and_read_tools_are_scoped_to_the_pilot() {
     conn.batch_execute("CREATE EXTENSION IF NOT EXISTS vector")
         .unwrap();
 
-    let [owner, other, journal, foreign, trace, second, outsider, draft, private, episode, reply] =
+    let [owner, other, journal, foreign, locked, trace, second, outsider, draft, private, episode, reply] =
         std::array::from_fn(|_| Uuid::new_v4());
+    let [stale, locked_draft, foreign_draft] = std::array::from_fn(|_| Uuid::new_v4());
     let snapshot = "2026-12-11T12:00:00Z";
     conn.batch_execute(&format!(
         "INSERT INTO users(id,email,first_name,last_name,handle,password,updated_at,ai_features_enabled)
@@ -84,6 +85,8 @@ async fn oauth_transport_and_read_tools_are_scoped_to_the_pilot() {
          INSERT INTO journals(id,user_id,title,subtitle,content,journal_type,status)
          VALUES ('{journal}','{owner}','Ideas','','','USER_JOURNAL','ACTIVE'),
                 ('{foreign}','{other}','Foreign','','','USER_JOURNAL','ACTIVE');
+         INSERT INTO journals(id,user_id,title,subtitle,content,journal_type,status,is_encrypted)
+         VALUES ('{locked}','{owner}','Locked','','','USER_JOURNAL','ACTIVE',true);
          INSERT INTO traces(id,user_id,journal_id,title,subtitle,content,interaction_date,trace_type,
             status,finalized_at,is_blank,is_encrypted,continues_trace_id,updated_at)
          VALUES ('{trace}','{owner}','{journal}','First','','Notes on mémoire','2026-12-01',
@@ -92,10 +95,19 @@ async fn oauth_transport_and_read_tools_are_scoped_to_the_pilot() {
             'USER_TRACE','FINALIZED','2026-12-02',false,false,'{trace}',now()),
            ('{outsider}','{other}','{foreign}','Other','','Private notes','2026-12-01',
             'USER_TRACE','FINALIZED','2026-12-01',false,false,NULL,now()),
-           ('{draft}','{owner}','{journal}','Draft','','Draft notes','2026-12-01',
+           ('{draft}','{owner}','{journal}','Draft','','Draft notes, première idée','2026-12-01',
+            'USER_TRACE','DRAFT',NULL,false,false,NULL,now()),
+           ('{stale}','{owner}','{journal}','Stale','','Old draft notes','2026-11-01',
+            'BIO_TRACE','DRAFT',NULL,false,false,NULL,now()),
+           ('{locked_draft}','{owner}','{locked}','Locked','','Locked draft notes','2026-12-01',
+            'USER_TRACE','DRAFT',NULL,false,false,NULL,now()),
+           ('{foreign_draft}','{other}','{foreign}','Foreign','','Foreign draft notes','2026-12-01',
             'USER_TRACE','DRAFT',NULL,false,false,NULL,now()),
            ('{private}','{owner}','{journal}','Encrypted','','Encrypted notes','2026-12-01',
             'USER_TRACE','FINALIZED','2026-12-01',false,true,NULL,now());
+         UPDATE journals SET current_draft_id=CASE id WHEN '{journal}' THEN '{draft}'::uuid
+             WHEN '{locked}' THEN '{locked_draft}'::uuid ELSE '{foreign_draft}'::uuid END
+         WHERE id IN ('{journal}','{locked}','{foreign}');
          -- The pilot's reply on someone else's trace: in the Atlas, out of MCP scope.
          INSERT INTO traces(id,user_id,journal_id,parent_trace_id,complement_audience_mode,title,subtitle,
             content,interaction_date,trace_type,status,finalized_at,is_blank,is_encrypted,updated_at)
@@ -239,6 +251,11 @@ async fn oauth_transport_and_read_tools_are_scoped_to_the_pilot() {
     for (name, args, expected) in [
         ("list_journals", json!({}), json!(1)),
         ("get_trace", json!({"trace_id":trace}), json!(trace)),
+        ("list_drafts", json!({}), json!(1)),
+        ("list_drafts", json!({"query":"premiere idee"}), json!(1)),
+        ("list_drafts", json!({"query":"premi"}), json!(1)),
+        ("list_drafts", json!({"query":"notes absentes"}), json!(0)),
+        ("get_draft", json!({"trace_id":draft}), json!(draft)),
         ("get_related_traces", json!({"trace_id":trace}), json!(1)),
         ("list_threads", json!({}), json!(1)),
         ("get_thread", json!({"thread_id":thread}), json!(2)),
@@ -260,7 +277,7 @@ async fn oauth_transport_and_read_tools_are_scoped_to_the_pilot() {
         let result = call(&client, &resource, name, args).await;
         assert_eq!(result["isError"], false, "{name}: {result}");
         let data = &result["structuredContent"];
-        let actual = if name == "get_trace" {
+        let actual = if name == "get_trace" || name == "get_draft" {
             data["trace_id"].clone()
         } else if name.starts_with("list_") || name.starts_with("get_related_") {
             json!(data["items"].as_array().unwrap().len())
@@ -285,6 +302,22 @@ async fn oauth_transport_and_read_tools_are_scoped_to_the_pilot() {
         assert_eq!(result["isError"], true);
         assert!(result["structuredContent"].is_null());
     }
+    for id in [trace, stale, locked_draft, foreign_draft] {
+        let result = call(&client, &resource, "get_draft", json!({"trace_id":id})).await;
+        assert_eq!(result["isError"], true, "get_draft {id}");
+        assert!(result["structuredContent"].is_null());
+    }
+    let draft_read = call(&client, &resource, "get_draft", json!({"trace_id":draft})).await;
+    let draft_read = &draft_read["structuredContent"];
+    assert_eq!(draft_read["status"], "draft");
+    assert_eq!(draft_read["text"], "Draft notes, première idée");
+    assert_eq!(draft_read["next_offset"], Value::Null);
+    assert!(draft_read["url"]
+        .as_str()
+        .unwrap()
+        .ends_with(&draft.to_string()));
+    let result = call(&client, &resource, "list_drafts", json!({"query":"  "})).await;
+    assert_eq!(result["isError"], true, "blank draft query");
     let result = call(
         &client,
         &resource,

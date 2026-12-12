@@ -3,14 +3,16 @@
 Hupo exposes a read-only MCP endpoint at `POST /mcp` using stateless
 Streamable HTTP. It is disabled by default. It maps one authorized OAuth
 subject to one Hupo user and grants access to that user's own unencrypted
-journals and finalized traces. Drafts, encrypted traces, and content written
-by other users are not exposed, even if the Hupo account can normally read them.
+journals, their finalized traces, and the draft each journal is currently
+being written in. Older drafts, encrypted traces, and content written by other
+users are not exposed, even if the Hupo account can normally read them.
 This is a separate consent from Hupo's AI settings: the connected client can
 receive the contents of traces that its tools read.
 
 | Area | Tools |
 | --- | --- |
 | Journals and traces | `list_journals`, `search_traces`, `get_trace`, `get_related_traces` |
+| Drafts in progress | `list_drafts`, `get_draft` |
 | Writing threads | `list_threads`, `get_thread`, `get_related_thread_traces` |
 | Writing Atlas | `list_themes`, `get_theme`, `list_episodes`, `get_episode` |
 
@@ -18,6 +20,12 @@ Tool argument schemas are discoverable via MCP `tools/list`. Lists are bounded;
 `get_trace` returns long text in chunks. Search returns previews, with optional
 journal and date filters. When the local embedding model is unavailable, search
 reports the lexical fallback rather than pretending to have run a vector search.
+
+Drafts stay out of `search_traces` and the Atlas tools: they have no vectors and
+change with every save. `list_drafts` returns the owner's non-empty current
+drafts, most recently saved first; its optional `query` keeps drafts containing
+all its words, or the query as a substring, ignoring case and accents.
+`get_draft` reads one as last saved, in chunks like `get_trace`.
 
 ## Connect an authorization server
 

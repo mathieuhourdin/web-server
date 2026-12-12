@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use diesel::{
     prelude::*,
-    sql_types::{BigInt, Bool, Integer, Jsonb, Text, Timestamptz, Uuid as SqlUuid},
+    sql_types::{BigInt, Bool, Integer, Jsonb, Nullable, Text, Timestamptz, Uuid as SqlUuid},
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -89,6 +89,73 @@ pub(super) fn trace(
              'text',substr(content,$3+1,$4),
              'next_offset',CASE WHEN char_length(content)>$3+$4 THEN $3+$4 END) AS value
          FROM eligible WHERE id=$2"
+    ))
+    .bind::<SqlUuid, _>(owner)
+    .bind::<SqlUuid, _>(id)
+    .bind::<Integer, _>(offset)
+    .bind::<Integer, _>(CHARS)
+    .get_result::<Document>(conn)
+    .optional()?;
+    Ok(row.map(|mut row| {
+        links(std::slice::from_mut(&mut row));
+        row.value
+    }))
+}
+
+// A draft is its journal's current draft: what the owner is writing now. It is
+// outside the Atlas (no vectors) and changes with every save.
+const DRAFTS: &str = "
+    SELECT t.id, t.journal_id, j.title AS journal_title, t.title, t.content,
+           t.updated_at, t.start_writing_at
+    FROM traces t JOIN journals j ON j.id=t.journal_id AND j.current_draft_id=t.id
+    WHERE t.user_id=$1 AND j.user_id=$1 AND t.status='DRAFT'
+      AND NOT t.is_encrypted AND t.encryption_metadata IS NULL AND NOT j.is_encrypted
+      AND NOT t.is_blank AND NULLIF(btrim(t.content),'') IS NOT NULL";
+
+const DRAFT_FIELDS: &str = "'trace_id',d.id,'journal_id',d.journal_id,
+    'journal_title',left(d.journal_title,512),'title',left(d.title,512),'status','draft',
+    'started_at',d.start_writing_at AT TIME ZONE 'UTC','updated_at',d.updated_at AT TIME ZONE 'UTC',
+    'char_count',char_length(d.content)";
+
+/// Drafts are few (one per journal), so a word filter is enough: all words of
+/// the query, or the query as a substring, accents and case ignored.
+pub(super) fn drafts(
+    conn: &mut PgConnection,
+    owner: Uuid,
+    query: Option<&str>,
+    page: Page,
+) -> QueryResult<Value> {
+    let mut rows = diesel::sql_query(format!(
+        "WITH draft AS ({DRAFTS}),
+         q AS (SELECT lower(unaccent($2)) AS text, CASE WHEN $2 IS NOT NULL THEN websearch_to_tsquery('simple',unaccent($2)) END AS query),
+         d AS (SELECT draft.*, lower(unaccent(draft.title||' '||draft.content)) AS plain FROM draft)
+         SELECT jsonb_build_object({DRAFT_FIELDS},'excerpt',left(d.content,280)) AS value
+         FROM d CROSS JOIN q
+         WHERE q.text IS NULL OR to_tsvector('simple',d.plain) @@ q.query OR strpos(d.plain,q.text)>0
+         ORDER BY ts_rank(to_tsvector('simple',d.plain),q.query) DESC, d.updated_at DESC, d.id
+         LIMIT $3 OFFSET $4"
+    ))
+    .bind::<SqlUuid, _>(owner)
+    .bind::<Nullable<Text>, _>(query)
+    .bind::<BigInt, _>(page.limit + 1)
+    .bind::<BigInt, _>(page.offset)
+    .load::<Document>(conn)?;
+    links(&mut rows);
+    Ok(page.response(rows))
+}
+
+pub(super) fn draft(
+    conn: &mut PgConnection,
+    owner: Uuid,
+    id: Uuid,
+    offset: i32,
+) -> QueryResult<Option<Value>> {
+    const CHARS: i32 = 12_000;
+    let row = diesel::sql_query(format!(
+        "WITH d AS ({DRAFTS})
+         SELECT jsonb_build_object({DRAFT_FIELDS},'text',substr(d.content,$3+1,$4),
+             'next_offset',CASE WHEN char_length(d.content)>$3+$4 THEN $3+$4 END) AS value
+         FROM d WHERE d.id=$2"
     ))
     .bind::<SqlUuid, _>(owner)
     .bind::<SqlUuid, _>(id)
