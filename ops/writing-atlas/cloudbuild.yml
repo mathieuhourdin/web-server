@@ -1,13 +1,13 @@
+# Writing Atlas worker image only (embeddings, grouping, query encoder). The
+# API is built by the root cloudbuild.yaml; ./deploy.sh --worker runs both.
+# Rebuild this when workers/writing_atlas or the Atlas Rust code changes.
 # Submit a clean, committed source tree, never a working directory with exports.
 steps:
-  - id: api
-    name: gcr.io/cloud-builders/docker
-    args: [build, -f, Dockerfile.prod, -t, 'eu.gcr.io/$PROJECT_ID/ppdc-backend-api:${_RELEASE_TAG}', .]
   - id: writing-atlas
     name: gcr.io/cloud-builders/docker
+    env: [DOCKER_BUILDKIT=1]
     args: [build, -f, ops/writing-atlas/Dockerfile, -t, 'eu.gcr.io/$PROJECT_ID/ppdc-writing-atlas:${_RELEASE_TAG}', .]
 images:
-  - 'eu.gcr.io/$PROJECT_ID/ppdc-backend-api:${_RELEASE_TAG}'
   - 'eu.gcr.io/$PROJECT_ID/ppdc-writing-atlas:${_RELEASE_TAG}'
 substitutions:
   _RELEASE_TAG: atlas-pilot

@@ -97,7 +97,7 @@ Use an injected or explicit clock for cooldown/lease tests rather than sleeping.
 
 ## 5. How Hupo normally deploys Atlas changes
 
-This is a runbook, not authorization to release. The usual API-only path is `deploy.sh` / `cloudbuild.yaml`, which builds `latest`. Atlas changes that affect the API and worker together use the versioned path below. Don't run the generic script from a dirty worktree: it submits the working directory and recreates a broader Compose scope than the Atlas release needs.
+This is a runbook, not authorization to release. The usual path is `./deploy.sh`: it builds the API image `atlas-<commit>` from `git archive HEAD` (never the working tree) with the root `cloudbuild.yaml`, then runs `deploy-api-pilot.sh` on the VM. `./deploy.sh --worker` also builds the worker image with `ops/writing-atlas/cloudbuild.yml`; switching the worker on the VM stays manual (below). The steps below are what the script does, for when it must be done by hand.
 
 ### Local commit and build
 
@@ -108,11 +108,11 @@ This is a runbook, not authorization to release. The usual API-only path is `dep
 atlas_commit="$(git rev-parse --verify HEAD)" # After verifying this is the intended release.
 atlas_tag="atlas-$(git rev-parse --short=12 "$atlas_commit")"
 atlas_release_dir="$(mktemp -d /tmp/hupo-atlas-release.XXXXXX)"
-git archive --format=tar.gz --output="$atlas_release_dir/source.tar.gz" "$atlas_commit" \
-  Cargo.toml Cargo.lock Dockerfile.prod src migrations doc public/assets ops/writing-atlas workers/writing_atlas
-gcloud builds submit "$atlas_release_dir/source.tar.gz" \
-  --project=ppdc-infra --config=ops/writing-atlas/cloudbuild.yml \
-  --substitutions="_RELEASE_TAG=$atlas_tag" --async --format='value(id)'
+git archive "$atlas_commit" | tar -x -C "$atlas_release_dir"
+gcloud builds submit "$atlas_release_dir" --project=ppdc-infra \
+  --config="$atlas_release_dir/cloudbuild.yaml" --substitutions="_RELEASE_TAG=$atlas_tag"
+gcloud builds submit "$atlas_release_dir" --project=ppdc-infra \
+  --config="$atlas_release_dir/ops/writing-atlas/cloudbuild.yml" --substitutions="_RELEASE_TAG=$atlas_tag"
 ```
 
 Wait for Cloud Build `SUCCESS` and verify both registry tags exist. The standard names are `eu.gcr.io/ppdc-infra/ppdc-backend-api:$atlas_tag` and `eu.gcr.io/ppdc-infra/ppdc-writing-atlas:$atlas_tag`. A successful API compile does not mean the worker image has finished publishing.

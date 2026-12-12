@@ -55,3 +55,8 @@ curl -fsS --max-time 10 http://localhost:3000/healthz
 printf '\n'
 curl -fsS --max-time 10 'http://localhost:3000/api/docs?topic=writing_atlas' >/dev/null
 printf 'Atlas API %s healthy; Postgres container unchanged.\n' "$tag"
+
+# Keep only the running image and its rollback. Never fail a healthy deploy.
+docker images --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' "$repo" \
+    | awk -v keep1="$new" -v keep2="$old" '$2 != keep1 && $2 != keep2 && $1 !~ /:<none>$/ {print $1}' \
+    | xargs -r docker rmi >/dev/null 2>&1 || true

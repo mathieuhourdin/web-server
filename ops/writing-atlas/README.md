@@ -34,11 +34,11 @@ refresh does not replace the last good snapshot.
 
 ## Production pilot helpers
 
-`cloudbuild.yml` builds versioned API and atlas images. Submit a clean archive
-of the intended release commit containing `Cargo.toml`, `Cargo.lock`,
-`Dockerfile.prod`, `src/`, `migrations/`, `doc/`, `public/`,
-`ops/writing-atlas/` and `workers/writing_atlas/`. Never upload the working
-tree with journal exports or local configuration.
+`./deploy.sh` (repository root) builds the API image from a clean archive of
+`HEAD` with the root `cloudbuild.yaml`, then runs `deploy-api-pilot.sh` on the
+VM. `./deploy.sh --worker` also builds the worker image from `cloudbuild.yml`
+here, tagged with the same `atlas-<commit>`. Never upload the working tree with
+journal exports or local configuration.
 
 On the VM, the pilot directory contains the two Compose files and helper
 scripts. `fetch-models.sh` downloads and verifies the public weights.
@@ -47,7 +47,8 @@ Compose file. The `smoke-pilot.sh embed` and `smoke-pilot.sh describe` commands
 use synthetic input, no network and no database, and report peak memory.
 
 `deploy-api-pilot.sh <versioned-tag>` replaces only the API container and
-keeps the preceding image as a local rollback. Once the account is eligible for AI,
+keeps the preceding image as a local rollback. Older API images are then
+removed from the VM; every release stays in the registry. Once the account is eligible for AI,
 `run-pilot.sh group` runs a bounded grouping pass and `run-pilot.sh enrich`
 processes pending descriptions. Each helper uses the existing Compose network;
 the DB connection string is inherited from the API without writing a second

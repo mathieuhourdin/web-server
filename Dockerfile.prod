@@ -1,14 +1,45 @@
-# Use a base image with the latest version of Rust installed
-FROM rust:latest
+# API image. Compiles in a full Rust image, then copies only the binaries into
+# a slim runtime (~100 MB instead of ~4 GB with the toolchain and build tree).
+# Dependencies compile in their own `deps` stage (cargo-chef); cloudbuild.yaml
+# reuses it from the registry while Cargo.lock is unchanged, so a code-only
+# release recompiles only this crate. Use BuildKit: the build context is
+# limited by Dockerfile.prod.dockerignore.
+ARG RUST_VERSION=1.98.1
+ARG DEBIAN_RELEASE=bookworm
 
-# Set the working directory in the container
+FROM rust:${RUST_VERSION}-${DEBIAN_RELEASE} AS chef
+RUN apt-get update && apt-get install -y --no-install-recommends libpq-dev libssl-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+RUN cargo install cargo-chef --locked --version 0.1.78
 WORKDIR /app
 
-# Copy the local application code into the container
+# The recipe lists dependencies only; it changes when Cargo.toml/Cargo.lock do.
+FROM chef AS planner
 COPY . .
+RUN cargo chef prepare --recipe-path recipe.json
 
-# Build the Rust application
-RUN cargo build --release
+FROM chef AS deps
+COPY --from=planner /app/recipe.json recipe.json
+RUN cargo chef cook --release --locked --recipe-path recipe.json
 
-# Specify the command to run when the container starts
+FROM deps AS builder
+COPY . .
+# web-server is the API. describe_writing_atlas runs from this image on the VM
+# (run-hosted-descriptions.sh); the backfills are kept for one-off operations.
+RUN cargo build --release --locked \
+    --bin web-server --bin describe_writing_atlas \
+    --bin backfill_trace_languages --bin backfill_asset_image_dimensions
+
+FROM debian:${DEBIAN_RELEASE}-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libpq5 libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+# Same layout as before: Compose runs ./target/release/web-server from /app,
+# mounts logs/ there, and the API serves and reads public/.
+WORKDIR /app
+COPY public ./public
+COPY --from=builder /app/target/release/web-server /app/target/release/describe_writing_atlas \
+    /app/target/release/backfill_trace_languages /app/target/release/backfill_asset_image_dimensions \
+    ./target/release/
+# Fail the build, not the deploy, if a shared library is missing.
+RUN for binary in target/release/*; do ! ldd "$binary" | grep 'not found'; done
 CMD ["./target/release/web-server"]

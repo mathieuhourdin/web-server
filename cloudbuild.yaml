@@ -1,10 +1,28 @@
+# API image, built by ./deploy.sh from a clean archive of one commit. Submit
+# with _RELEASE_TAG=atlas-<commit>; the VM's deploy-api-pilot.sh expects it.
+#
+# Speed: the `deps` stage of Dockerfile.prod (toolchain + compiled
+# dependencies) is pushed as _DEPS_CACHE with inline cache metadata. The next
+# build reuses it while Cargo.lock is unchanged and only recompiles this crate.
 steps:
-- name: "gcr.io/cloud-builders/docker"
-  args:
-  - build
-  - "--tag=eu.gcr.io/ppdc-infra/ppdc-backend-api"
-  - "--file=./Dockerfile.prod"
-  - .
-
+  - id: deps
+    name: gcr.io/cloud-builders/docker
+    env: [DOCKER_BUILDKIT=1]
+    args: [build, -f, Dockerfile.prod, --target, deps,
+           --cache-from, '${_DEPS_CACHE}', --build-arg, BUILDKIT_INLINE_CACHE=1,
+           -t, '${_DEPS_CACHE}', .]
+  - id: api
+    name: gcr.io/cloud-builders/docker
+    env: [DOCKER_BUILDKIT=1]
+    args: [build, -f, Dockerfile.prod, --cache-from, '${_DEPS_CACHE}',
+           -t, 'eu.gcr.io/$PROJECT_ID/ppdc-backend-api:${_RELEASE_TAG}', .]
 images:
-- "eu.gcr.io/ppdc-infra/ppdc-backend-api"
+  - 'eu.gcr.io/$PROJECT_ID/ppdc-backend-api:${_RELEASE_TAG}'
+  - '${_DEPS_CACHE}'
+substitutions:
+  _RELEASE_TAG: atlas-unset
+  _DEPS_CACHE: eu.gcr.io/ppdc-infra/ppdc-backend-api-cache:deps
+timeout: 2400s
+options:
+  machineType: E2_HIGHCPU_8
+  substitutionOption: ALLOW_LOOSE
