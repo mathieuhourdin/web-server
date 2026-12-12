@@ -534,10 +534,15 @@ async fn one_warm_child_serves_threads_drafts_and_finalized_work() {
         .unwrap()
     };
     let saved = passages(&mut conn);
-    assert_eq!(saved.passages, 2, "finalized vectors are saved with their passages");
+    assert_eq!(
+        saved.passages, 2,
+        "finalized vectors are saved with their passages"
+    );
     // Vectors from before passages existed are backfilled without being replaced.
-    conn.batch_execute(&format!("DELETE FROM trace_passages WHERE user_id = '{owner}'"))
-        .unwrap();
+    conn.batch_execute(&format!(
+        "DELETE FROM trace_passages WHERE user_id = '{owner}'"
+    ))
+    .unwrap();
     while pass(&mut conn, &opts, &cfg, &mut model).await.unwrap() {
         passes += 1;
         assert!(passes < 60);
@@ -578,7 +583,10 @@ fn group_only_skips_users_still_awaiting_embeddings() {
         owner
     );
     assert_eq!(
-        persist::next_embedding_job(&mut conn).unwrap().unwrap().user_id,
+        persist::next_embedding_job(&mut conn)
+            .unwrap()
+            .unwrap()
+            .user_id,
         owner,
         "finalized traces are embedded regardless of generative consent"
     );

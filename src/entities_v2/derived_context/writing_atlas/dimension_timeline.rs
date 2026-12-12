@@ -21,9 +21,7 @@ use axum::{
 };
 use chrono::{Days, NaiveDate, NaiveDateTime, Utc};
 use chrono_tz::Tz;
-use diesel::{
-    sql_types::{Array, Double, Text, Timestamp, Uuid as SqlUuid},
-};
+use diesel::sql_types::{Array, Double, Text, Timestamp, Uuid as SqlUuid};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -224,7 +222,11 @@ fn require_vectors(conn: &mut PgConnection) -> Result<(), PpdcError> {
     }
 }
 
-pub(super) fn timezone(conn: &mut PgConnection, user_id: Uuid, asked: Option<&str>) -> Result<Tz, PpdcError> {
+pub(super) fn timezone(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    asked: Option<&str>,
+) -> Result<Tz, PpdcError> {
     if let Some(value) = asked {
         return value
             .parse::<Tz>()
@@ -254,12 +256,15 @@ fn scored(
         .load::<ScoreRow>(conn)?;
     let mut by_dimension: HashMap<String, Vec<Scored>> = HashMap::new();
     for row in rows {
-        by_dimension.entry(row.dimension_id).or_default().push(Scored {
-            trace_id: row.trace_id,
-            day: row.finalized_at.and_utc().with_timezone(&tz).date_naive(),
-            raw: row.raw,
-            percentile: None,
-        });
+        by_dimension
+            .entry(row.dimension_id)
+            .or_default()
+            .push(Scored {
+                trace_id: row.trace_id,
+                day: row.finalized_at.and_utc().with_timezone(&tz).date_naive(),
+                raw: row.raw,
+                percentile: None,
+            });
     }
     let traces = by_dimension.values().map(Vec::len).max().unwrap_or(0);
     for scores in by_dimension.values_mut() {
@@ -289,7 +294,13 @@ fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
 }
 
 /// Index of the bucket a day falls in, if it is in range.
-fn bucket_index(bucket: Bucket, buckets: &[NaiveDate], from: NaiveDate, to: NaiveDate, day: NaiveDate) -> Option<usize> {
+fn bucket_index(
+    bucket: Bucket,
+    buckets: &[NaiveDate],
+    from: NaiveDate,
+    to: NaiveDate,
+    day: NaiveDate,
+) -> Option<usize> {
     if !(from..=to).contains(&day) {
         return None;
     }
@@ -338,7 +349,13 @@ pub(super) fn read_timeline(
         .iter()
         .map(|axis| TimelineRow {
             meta: axis.meta(),
-            cells: heat_cells(by_dimension.remove(&axis.id).unwrap_or_default(), bucket, &buckets, from, to),
+            cells: heat_cells(
+                by_dimension.remove(&axis.id).unwrap_or_default(),
+                bucket,
+                &buckets,
+                from,
+                to,
+            ),
         })
         .collect();
     Ok(Timeline {
@@ -409,7 +426,9 @@ pub(super) fn read_summary(
     require_atlas(conn, user_id)?;
     let recent_days = query.recent_days.unwrap_or(DEFAULT_RECENT_DAYS);
     if !(1..=MAX_RECENT_DAYS).contains(&recent_days) {
-        return Err(bad_request(format!("recent_days must be between 1 and {MAX_RECENT_DAYS}")));
+        return Err(bad_request(format!(
+            "recent_days must be between 1 and {MAX_RECENT_DAYS}"
+        )));
     }
     let tz = timezone(conn, user_id, query.timezone.as_deref())?;
     let axis = served_axes(conn, None, Some(dimension_id))?
@@ -421,7 +440,9 @@ pub(super) fn read_summary(
     let scores = by_dimension.remove(&axis.id).unwrap_or_default();
     let first = scores.iter().map(|s| s.day).min();
     let bucket = query.bucket.unwrap_or(Bucket::Month);
-    let (from, to) = range(query.from, query.to, tz, |to| Some(first.unwrap_or(to).min(to)))?;
+    let (from, to) = range(query.from, query.to, tz, |to| {
+        Some(first.unwrap_or(to).min(to))
+    })?;
     let buckets = bucket.dates(from, to)?;
     let today = Utc::now().with_timezone(&tz).date_naive();
     let since = today
@@ -492,13 +513,20 @@ fn distribution(mut values: Vec<f64>) -> Option<Distribution> {
     let q = |p: f64| {
         let pos = p * (values.len() - 1) as f64;
         let (lo, hi) = (pos.floor() as usize, pos.ceil() as usize);
-        round(values[lo] + (values[hi] - values[lo]) * (pos - lo as f64), 3)
+        round(
+            values[lo] + (values[hi] - values[lo]) * (pos - lo as f64),
+            3,
+        )
     };
     let (min, max) = (values[0], values[values.len() - 1]);
     let width = (max - min) / HISTOGRAM_BINS as f64;
     let mut counts = vec![0u32; HISTOGRAM_BINS];
     for v in &values {
-        let i = if width > 0.0 { ((v - min) / width) as usize } else { 0 };
+        let i = if width > 0.0 {
+            ((v - min) / width) as usize
+        } else {
+            0
+        };
         counts[i.min(HISTOGRAM_BINS - 1)] += 1;
     }
     Some(Distribution {
@@ -509,7 +537,9 @@ fn distribution(mut values: Vec<f64>) -> Option<Distribution> {
         p75: q(0.75),
         p90: q(0.90),
         max: round(max, 3),
-        histogram_edges: (0..=HISTOGRAM_BINS).map(|i| round(min + width * i as f64, 3)).collect(),
+        histogram_edges: (0..=HISTOGRAM_BINS)
+            .map(|i| round(min + width * i as f64, 3))
+            .collect(),
         histogram_counts: counts,
     })
 }
@@ -523,7 +553,12 @@ mod tests {
     }
 
     fn s(n: u128, day: &str, raw: f64) -> Scored {
-        Scored { trace_id: Uuid::from_u128(n), day: d(day), raw, percentile: None }
+        Scored {
+            trace_id: Uuid::from_u128(n),
+            day: d(day),
+            raw,
+            percentile: None,
+        }
     }
 
     #[test]
@@ -550,14 +585,28 @@ mod tests {
         let mut c = s(3, "2026-11-20", 0.4);
         c.percentile = Some(40.0);
         let outside = s(4, "2026-12-01", 0.9);
-        let buckets = Bucket::Week.dates(d("2026-11-02"), d("2026-11-22")).unwrap();
-        let cells = heat_cells(vec![a, b, c, outside], Bucket::Week, &buckets, d("2026-11-02"), d("2026-11-22"));
+        let buckets = Bucket::Week
+            .dates(d("2026-11-02"), d("2026-11-22"))
+            .unwrap();
+        let cells = heat_cells(
+            vec![a, b, c, outside],
+            Bucket::Week,
+            &buckets,
+            d("2026-11-02"),
+            d("2026-11-22"),
+        );
         assert_eq!(
             cells,
             vec![
-                Some(Cell { percentile: Some(40.0), peak_trace_id: Uuid::from_u128(2) }),
+                Some(Cell {
+                    percentile: Some(40.0),
+                    peak_trace_id: Uuid::from_u128(2)
+                }),
                 None,
-                Some(Cell { percentile: Some(40.0), peak_trace_id: Uuid::from_u128(3) }),
+                Some(Cell {
+                    percentile: Some(40.0),
+                    peak_trace_id: Uuid::from_u128(3)
+                }),
             ]
         );
     }

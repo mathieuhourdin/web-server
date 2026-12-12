@@ -54,8 +54,16 @@ pub fn create_router() -> Router {
         .allow_credentials(true);
 
     let writing_templates_router = Router::new()
-        .api_route("/writing_templates", "/", get(writing_template::routes::list))
-        .api_route("/writing_templates", "/:id", get(writing_template::routes::get))
+        .api_route(
+            "/writing_templates",
+            "/",
+            get(writing_template::routes::list),
+        )
+        .api_route(
+            "/writing_templates",
+            "/:id",
+            get(writing_template::routes::get),
+        )
         .layer(from_fn(sessions_service::auth_middleware_custom));
 
     let users_router = Router::new()
@@ -138,7 +146,11 @@ pub fn create_router() -> Router {
         .layer(from_fn(sessions_service::auth_middleware_custom));
 
     let admin_analytics_router = Router::new()
-        .api_route("/admin/analytics", "/devices", get(user::get_admin_device_analytics_route))
+        .api_route(
+            "/admin/analytics",
+            "/devices",
+            get(user::get_admin_device_analytics_route),
+        )
         .api_route(
             "/admin/analytics",
             "/writing_nudges",
@@ -204,8 +216,16 @@ pub fn create_router() -> Router {
         )
         .nest("/analytics", admin_analytics_router)
         .api_route("/admin", "/users", get(user::get_admin_users_route))
-        .api_route("/admin", "/users/:id/test_account", patch(user::test_account::patch))
-        .api_route("/admin", "/users/:id/devices", get(user::get_admin_user_devices_route))
+        .api_route(
+            "/admin",
+            "/users/:id/test_account",
+            patch(user::test_account::patch),
+        )
+        .api_route(
+            "/admin",
+            "/users/:id/devices",
+            get(user::get_admin_user_devices_route),
+        )
         .api_route(
             "/admin",
             "/users/:id/ai_features",
@@ -241,12 +261,24 @@ pub fn create_router() -> Router {
             "/service_users/:id",
             get(user::get_admin_service_user_route).put(user::put_admin_service_user_route),
         )
-        .api_route("/admin", "/writing_templates", get(writing_template::routes::admin_list).post(writing_template::routes::create))
-        .api_route("/admin", "/writing_templates/:id", patch(writing_template::routes::patch))
+        .api_route(
+            "/admin",
+            "/writing_templates",
+            get(writing_template::routes::admin_list).post(writing_template::routes::create),
+        )
+        .api_route(
+            "/admin",
+            "/writing_templates/:id",
+            patch(writing_template::routes::patch),
+        )
         .layer(from_fn(sessions_service::auth_middleware_custom));
 
     let traces_router = Router::new()
-        .api_route("/traces", "/related", post(writing_atlas::similar_traces::post))
+        .api_route(
+            "/traces",
+            "/related",
+            post(writing_atlas::similar_traces::post),
+        )
         .api_route(
             "/traces",
             "/vector_search",
@@ -259,8 +291,16 @@ pub fn create_router() -> Router {
             "/:id/atlas_affinities",
             get(writing_atlas::affinities::get),
         )
-        .api_route("/traces", "/:id/dimensions", get(writing_atlas::dimension_scores::get))
-        .api_route("/traces", "/:id/plume", put(trace::plume::put).delete(trace::plume::delete))
+        .api_route(
+            "/traces",
+            "/:id/dimensions",
+            get(writing_atlas::dimension_scores::get),
+        )
+        .api_route(
+            "/traces",
+            "/:id/plume",
+            put(trace::plume::put).delete(trace::plume::delete),
+        )
         .api_route("/traces", "/:id/plumes", get(trace::plume::readers))
         .api_route(
             "/traces",
@@ -268,7 +308,12 @@ pub fn create_router() -> Router {
             get(writing_thread::routes::for_trace),
         )
         .api_route("/traces", "/drafts", get(trace::get_trace_drafts_route))
-        .api_route("/traces", "/:id/versions", get(post::distribution_event::get_trace_versions).post(post::distribution_event::archive_trace))
+        .api_route(
+            "/traces",
+            "/:id/versions",
+            get(post::distribution_event::get_trace_versions)
+                .post(post::distribution_event::archive_trace),
+        )
         .api_route(
             "/traces",
             "/:id/versions/:version_id",
@@ -395,8 +440,17 @@ pub fn create_router() -> Router {
             put(audience::routes::put_post_audience).delete(audience::routes::delete_post_audience),
         )
         .api_route("/posts", "/drafts", get(post::get_post_drafts_route))
-        .api_route("/posts", "/:id/distribution_events", get(post::distribution_event::get_distribution_events).post(post::distribution_event::post_distribution_event))
-        .api_route("/posts", "/:id/distribution_events/:event_id/recipients", get(post::distribution_event::get_recipients))
+        .api_route(
+            "/posts",
+            "/:id/distribution_events",
+            get(post::distribution_event::get_distribution_events)
+                .post(post::distribution_event::post_distribution_event),
+        )
+        .api_route(
+            "/posts",
+            "/:id/distribution_events/:event_id/recipients",
+            get(post::distribution_event::get_recipients),
+        )
         .api_route("/posts", "/feed", get(feed::get_feed_route))
         .api_route(
             "/posts",
@@ -578,11 +632,7 @@ pub fn create_router() -> Router {
             "/:id/traces",
             get(trace::get_traces_for_journal_route),
         )
-        .api_route(
-            "/journals",
-            "/:id/images",
-            get(journal::images::list),
-        )
+        .api_route("/journals", "/:id/images", get(journal::images::list))
         .api_route(
             "/journals",
             "/:id/imports",
@@ -813,15 +863,51 @@ pub fn create_router() -> Router {
         .api_route("/llm_calls", "/:id", get(llm_call::get_llm_call_route))
         .layer(from_fn(sessions_service::auth_middleware_custom));
     let conversations_router = Router::new()
-        .api_route("/conversations","/",get(conversation::routes::list).post(conversation::routes::create))
-        .api_route("/conversations","/:id",get(conversation::routes::get).patch(conversation::routes::patch))
-        .api_route("/conversations","/:id/members",get(conversation::routes::members).post(conversation::routes::add_members))
-        .api_route("/conversations","/:id/members/:user_id",patch(conversation::routes::patch_member).delete(conversation::routes::remove_member))
-        .api_route("/conversations","/:id/messages",get(conversation::routes::messages).post(conversation::routes::send))
-        .api_route("/conversations","/:id/images",post(conversation::images::upload).layer(DefaultBodyLimit::max(6*1024*1024)))
-        .api_route("/conversations","/:id/images/:image_id/url",get(conversation::images::download_url))
-        .api_route("/conversations","/:id/images/:image_id",delete(conversation::images::cancel))
-        .api_route("/conversations","/:id/read",put(conversation::routes::read))
+        .api_route(
+            "/conversations",
+            "/",
+            get(conversation::routes::list).post(conversation::routes::create),
+        )
+        .api_route(
+            "/conversations",
+            "/:id",
+            get(conversation::routes::get).patch(conversation::routes::patch),
+        )
+        .api_route(
+            "/conversations",
+            "/:id/members",
+            get(conversation::routes::members).post(conversation::routes::add_members),
+        )
+        .api_route(
+            "/conversations",
+            "/:id/members/:user_id",
+            patch(conversation::routes::patch_member).delete(conversation::routes::remove_member),
+        )
+        .api_route(
+            "/conversations",
+            "/:id/messages",
+            get(conversation::routes::messages).post(conversation::routes::send),
+        )
+        .api_route(
+            "/conversations",
+            "/:id/images",
+            post(conversation::images::upload).layer(DefaultBodyLimit::max(6 * 1024 * 1024)),
+        )
+        .api_route(
+            "/conversations",
+            "/:id/images/:image_id/url",
+            get(conversation::images::download_url),
+        )
+        .api_route(
+            "/conversations",
+            "/:id/images/:image_id",
+            delete(conversation::images::cancel),
+        )
+        .api_route(
+            "/conversations",
+            "/:id/read",
+            put(conversation::routes::read),
+        )
         .layer(from_fn(sessions_service::auth_middleware_custom));
 
     let messages_router = Router::new()
@@ -976,11 +1062,7 @@ pub fn create_router() -> Router {
         .api_route("/feed", "/", get(feed::get_feed_route))
         .layer(from_fn(sessions_service::auth_middleware_custom));
     let me_router = Router::new()
-        .api_route(
-            "/me",
-            "/writing_atlas",
-            get(writing_atlas::routes::get),
-        )
+        .api_route("/me", "/writing_atlas", get(writing_atlas::routes::get))
         .api_route(
             "/me",
             "/writing_atlas/projection",
@@ -1026,7 +1108,11 @@ pub fn create_router() -> Router {
             "/writing_atlas/dimensions/:id/traces",
             get(writing_atlas::dimension_scores::top),
         )
-        .api_route("/me", "/conversation_events", get(conversation::events::routes::stream))
+        .api_route(
+            "/me",
+            "/conversation_events",
+            get(conversation::events::routes::stream),
+        )
         .api_route(
             "/me",
             "/writing_nudges/current",
@@ -1037,7 +1123,11 @@ pub fn create_router() -> Router {
             "/writing_nudges/:nudge_id/events",
             post(writing_nudge::post_event),
         )
-        .api_route("/me", "/audience/:user_id/traces", get(trace::access::for_reader))
+        .api_route(
+            "/me",
+            "/audience/:user_id/traces",
+            get(trace::access::for_reader),
+        )
         .api_route("/me", "/account", delete(user::delete_my_account_route))
         .api_route(
             "/me",

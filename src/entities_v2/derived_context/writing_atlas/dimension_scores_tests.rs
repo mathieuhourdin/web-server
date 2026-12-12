@@ -364,15 +364,33 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
 
         // Within a period: P0..P5 were finalized 60 days ago.
         let old_day = (Utc::now() - chrono::Duration::days(60)).date_naive();
-        let period = Period { from: Some(old_day - chrono::Days::new(1)), to: Some(old_day + chrono::Days::new(1)), timezone: chrono_tz::UTC };
+        let period = Period {
+            from: Some(old_day - chrono::Days::new(1)),
+            to: Some(old_day + chrono::Days::new(1)),
+            timezone: chrono_tz::UTC,
+        };
         let month = top_traces(&mut conn, owner, "insight", true, 50, Some(&period)).unwrap();
-        assert_eq!((month.traces_scored, month.traces_in_range, month.items.len()), (13, 6, 6));
+        assert_eq!(
+            (
+                month.traces_scored,
+                month.traces_in_range,
+                month.items.len()
+            ),
+            (13, 6, 6)
+        );
         assert_eq!(month.items[0].title.as_deref(), Some("P5"));
         // Percentiles stay relative to all traces, not to the period.
         assert_eq!(month.items[0].percentile, Some(42));
-        let empty = Period { from: Some(old_day - chrono::Days::new(10)), to: Some(old_day - chrono::Days::new(5)), timezone: chrono_tz::UTC };
+        let empty = Period {
+            from: Some(old_day - chrono::Days::new(10)),
+            to: Some(old_day - chrono::Days::new(5)),
+            timezone: chrono_tz::UTC,
+        };
         let none = top_traces(&mut conn, owner, "insight", true, 5, Some(&empty)).unwrap();
-        assert_eq!((none.traces_scored, none.traces_in_range, none.items.len()), (13, 0, 0));
+        assert_eq!(
+            (none.traces_scored, none.traces_in_range, none.items.len()),
+            (13, 0, 0)
+        );
 
         // Timeline: two months, the older one holds P0..P5 (the lowest), the
         // current one the trace and P6..P11.
@@ -381,34 +399,72 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
             "from": (Utc::now() - chrono::Duration::days(60)).date_naive(),
         }))
         .unwrap();
-        let tl = serde_json::to_value(timeline::read_timeline(&mut conn, owner, query, None).unwrap()).unwrap();
+        let tl =
+            serde_json::to_value(timeline::read_timeline(&mut conn, owner, query, None).unwrap())
+                .unwrap();
         assert_eq!(tl["traces_scored"], 13);
         let rows = tl["dimensions"].as_array().unwrap();
         assert_eq!((rows.len(), rows[0]["id"].as_str()), (2, Some("insight")));
-        let counts: Vec<u64> = tl["counts"].as_array().unwrap().iter().map(|c| c.as_u64().unwrap()).collect();
+        let counts: Vec<u64> = tl["counts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_u64().unwrap())
+            .collect();
         assert_eq!(counts.iter().sum::<u64>(), 13, "{tl}");
         assert_eq!((counts[0], *counts.last().unwrap()), (6, 7), "{tl}");
         let cells = rows[0]["cells"].as_array().unwrap();
-        let (old, now) = (cells[0]["percentile"].as_f64().unwrap(), cells.last().unwrap()["percentile"].as_f64().unwrap());
+        let (old, now) = (
+            cells[0]["percentile"].as_f64().unwrap(),
+            cells.last().unwrap()["percentile"].as_f64().unwrap(),
+        );
         assert!(old < 50.0 && now > 50.0, "{tl}");
         assert_eq!(cells.last().unwrap()["peak_trace_id"], trace.to_string());
-        let bad: timeline::TimelineQuery = serde_json::from_value(serde_json::json!({"ids": "insight,nope"})).unwrap();
-        assert_eq!(timeline::read_timeline(&mut conn, owner, bad, None).unwrap_err().status_code, 400);
+        let bad: timeline::TimelineQuery =
+            serde_json::from_value(serde_json::json!({"ids": "insight,nope"})).unwrap();
+        assert_eq!(
+            timeline::read_timeline(&mut conn, owner, bad, None)
+                .unwrap_err()
+                .status_code,
+            400
+        );
 
         // Summary of one dimension.
-        let query: timeline::SummaryQuery = serde_json::from_value(serde_json::json!({"timezone": "UTC"})).unwrap();
-        let sum = serde_json::to_value(timeline::read_summary(&mut conn, owner, "insight", query).unwrap()).unwrap();
+        let query: timeline::SummaryQuery =
+            serde_json::from_value(serde_json::json!({"timezone": "UTC"})).unwrap();
+        let sum = serde_json::to_value(
+            timeline::read_summary(&mut conn, owner, "insight", query).unwrap(),
+        )
+        .unwrap();
         assert_eq!(sum["traces_scored"], 13);
         assert_eq!(sum["dimension"]["id"], "insight");
         assert_eq!(sum["recent"]["recent"]["n"], 7, "{sum}");
         assert_eq!(sum["recent"]["earlier"]["n"], 6, "{sum}");
-        assert!(sum["recent"]["recent"]["percentile"].as_f64() > sum["recent"]["earlier"]["percentile"].as_f64());
-        let hist: u64 = sum["distribution"]["histogram_counts"].as_array().unwrap().iter().map(|c| c.as_u64().unwrap()).sum();
+        assert!(
+            sum["recent"]["recent"]["percentile"].as_f64()
+                > sum["recent"]["earlier"]["percentile"].as_f64()
+        );
+        let hist: u64 = sum["distribution"]["histogram_counts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_u64().unwrap())
+            .sum();
         assert_eq!(hist, 13);
-        let series_n: u64 = sum["series"].as_array().unwrap().iter().filter_map(|c| c["n"].as_u64()).sum();
+        let series_n: u64 = sum["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c["n"].as_u64())
+            .sum();
         assert_eq!(series_n, 13, "{sum}");
         let query: timeline::SummaryQuery = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert_eq!(timeline::read_summary(&mut conn, owner, "nope", query).unwrap_err().status_code, 404);
+        assert_eq!(
+            timeline::read_summary(&mut conn, owner, "nope", query)
+                .unwrap_err()
+                .status_code,
+            404
+        );
         assert_eq!(
             top_traces(&mut conn, owner, "nope", true, 3, None)
                 .unwrap_err()
@@ -428,7 +484,10 @@ fn dimensions_are_data_and_scores_follow_the_axes() {
         "UPDATE users SET ai_features_enabled = false WHERE id = '{owner}'"
     ))
     .unwrap();
-    assert!(!read(&mut conn, owner, trace, None).unwrap().dimensions.is_empty());
+    assert!(!read(&mut conn, owner, trace, None)
+        .unwrap()
+        .dimensions
+        .is_empty());
     conn.batch_execute(&format!(
         "UPDATE users SET ai_features_enabled_by_admin = false WHERE id = '{owner}'"
     ))

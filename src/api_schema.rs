@@ -302,44 +302,70 @@ pub async fn schema() -> Json<Value> {
             let scope = crate::entities_v2::platform_infra::automation::documentation_scope(
                 op.method, &path,
             );
-            let topic =
-                if path == "/admin/users/:id/test_account" || path == "/admin/users" {
-                    "test_accounts"
-                } else if path == "/admin/analytics/devices" || path == "/admin/users/:id/devices" {
-                    "devices_analytics"
-                } else if path.starts_with("/conversations") || path == "/me/conversation_events" {
-                    "conversations"
-                } else if path.starts_with("/writing_templates") || path.starts_with("/admin/writing_templates") {
-                    "writing_templates"
-                } else if path.starts_with("/automation/") || path.starts_with("/admin/automation/") {
-                    "automation"
-                } else if matches!(path.as_str(), "/me/feed" | "/me/traces/export") {
-                    "feed_and_exports"
-                } else if path.contains("/distribution_events") || path.contains("/versions") {
-                    "post_distribution_events"
-                } else if path.starts_with("/blogs") || path.starts_with("/blog/") || path == "/users/:id/publications" {
-                    "blogs"
-                } else if path.starts_with("/me/writing_nudges/") || path == "/admin/analytics/writing_nudges" {
-                    "writing_nudges"
-                } else if path == "/me/writing_atlas" || path.starts_with("/me/writing_atlas/") || matches!(path.as_str(), "/traces/:id/related" | "/traces/related" | "/traces/vector_search" | "/traces/:id/atlas_affinities" | "/traces/:id/dimensions") {
-                    "writing_atlas"
-                } else if path.contains("writing_threads") {
-                    "writing_threads"
-                } else if path.starts_with("/admin/analytics/") || path == "/usage_events" {
-                    "analytics_engagement"
-                } else if path == "/journals/:id/images" {
-                    "journal_images"
-                } else if matches!(path.as_str(), "/albums" | "/albums/:id" | "/albums/:id/assets" | "/users/:id/albums" | "/traces/:id/albums") {
-                    "album_stats"
-                } else if path.contains("/plume") || path.starts_with("/me/audience/") || path.starts_with("/me/wal") {
-                    "social_updates"
-                } else if path == "/traces/:id/messages" {
-                    "draft_mentor"
-                } else if path == "/traces/:id/post" || path.ends_with("/notification_settings") {
-                    "post_notifications"
-                } else {
-                    "platform"
-                };
+            let topic = if path == "/admin/users/:id/test_account" || path == "/admin/users" {
+                "test_accounts"
+            } else if path == "/admin/analytics/devices" || path == "/admin/users/:id/devices" {
+                "devices_analytics"
+            } else if path.starts_with("/conversations") || path == "/me/conversation_events" {
+                "conversations"
+            } else if path.starts_with("/writing_templates")
+                || path.starts_with("/admin/writing_templates")
+            {
+                "writing_templates"
+            } else if path.starts_with("/automation/") || path.starts_with("/admin/automation/") {
+                "automation"
+            } else if matches!(path.as_str(), "/me/feed" | "/me/traces/export") {
+                "feed_and_exports"
+            } else if path.contains("/distribution_events") || path.contains("/versions") {
+                "post_distribution_events"
+            } else if path.starts_with("/blogs")
+                || path.starts_with("/blog/")
+                || path == "/users/:id/publications"
+            {
+                "blogs"
+            } else if path.starts_with("/me/writing_nudges/")
+                || path == "/admin/analytics/writing_nudges"
+            {
+                "writing_nudges"
+            } else if path == "/me/writing_atlas"
+                || path.starts_with("/me/writing_atlas/")
+                || matches!(
+                    path.as_str(),
+                    "/traces/:id/related"
+                        | "/traces/related"
+                        | "/traces/vector_search"
+                        | "/traces/:id/atlas_affinities"
+                        | "/traces/:id/dimensions"
+                )
+            {
+                "writing_atlas"
+            } else if path.contains("writing_threads") {
+                "writing_threads"
+            } else if path.starts_with("/admin/analytics/") || path == "/usage_events" {
+                "analytics_engagement"
+            } else if path == "/journals/:id/images" {
+                "journal_images"
+            } else if matches!(
+                path.as_str(),
+                "/albums"
+                    | "/albums/:id"
+                    | "/albums/:id/assets"
+                    | "/users/:id/albums"
+                    | "/traces/:id/albums"
+            ) {
+                "album_stats"
+            } else if path.contains("/plume")
+                || path.starts_with("/me/audience/")
+                || path.starts_with("/me/wal")
+            {
+                "social_updates"
+            } else if path == "/traces/:id/messages" {
+                "draft_mentor"
+            } else if path == "/traces/:id/post" || path.ends_with("/notification_settings") {
+                "post_notifications"
+            } else {
+                "platform"
+            };
             let mut operation = json!({
                 "summary":summary,"description":format!("{}\n\n{}",purpose(op.method,&path,&summary),auth),
                 "tags":[path.split('/').find(|p|!p.is_empty()).unwrap_or("health")],
@@ -351,22 +377,36 @@ pub async fn schema() -> Json<Value> {
                 "externalDocs":{"url":format!("/api/docs?topic={topic}"),"description":"Detailed feature contract"}
             });
             if path == "/me/conversation_events" {
-                operation["responses"]["200"]=json!({"description":"Best-effort SSE stream. Always starts with resync_required; authenticated reconnection and API resynchronization are required, with no event replay.","content":{"text/event-stream":{"schema":{"type":"string"}}}});
+                operation["responses"]["200"] = json!({"description":"Best-effort SSE stream. Always starts with resync_required; authenticated reconnection and API resynchronization are required, with no event replay.","content":{"text/event-stream":{"schema":{"type":"string"}}}});
             }
             if path.contains("traces") || path.ends_with("/feed") || path == "/feed" {
                 operation["x-related-contracts"] = json!(["/api/docs?topic=trace_translations"]);
             }
             if path == "/traces/:id" && op.method == "GET" {
-                operation["x-related-contracts"] = json!(["/api/docs?topic=trace_translations", "/api/docs?topic=social_updates"]);
+                operation["x-related-contracts"] = json!([
+                    "/api/docs?topic=trace_translations",
+                    "/api/docs?topic=social_updates"
+                ]);
             }
             if matches!(path.as_str(), "/feed" | "/posts/feed" | "/me/feed") {
-                operation["x-related-contracts"] = json!(["/api/docs?topic=trace_translations", "/api/docs?topic=feed_mentions"]);
+                operation["x-related-contracts"] = json!([
+                    "/api/docs?topic=trace_translations",
+                    "/api/docs?topic=feed_mentions"
+                ]);
             }
             if path == "/users/:id" {
                 operation["x-related-contracts"] = json!(["/api/docs?topic=mentor_feedback_style"]);
             }
-            if matches!(path.as_str(),"/journals/{id}"|"/users/{id}/journals"|"/journals/shared"|"/journals/shared/recent"|"/users/{id}/journals/shared"|"/journals") {
-                operation["x-related-contracts"]=json!(["/api/docs?topic=journal_stats"]);
+            if matches!(
+                path.as_str(),
+                "/journals/{id}"
+                    | "/users/{id}/journals"
+                    | "/journals/shared"
+                    | "/journals/shared/recent"
+                    | "/users/{id}/journals/shared"
+                    | "/journals"
+            ) {
+                operation["x-related-contracts"] = json!(["/api/docs?topic=journal_stats"]);
             }
             if path == "/api/docs" {
                 operation["parameters"] = json!([{"name":"topic","in":"query","required":false,
@@ -453,43 +493,72 @@ mod tests {
         assert!(paths["/users"].get("get").is_some());
         assert!(paths["/users"].get("post").is_some());
         assert!(paths["/me/writing_nudges/current"].get("get").is_some());
-        assert!(paths["/me/writing_nudges/{nudge_id}/events"].get("post").is_some());
+        assert!(paths["/me/writing_nudges/{nudge_id}/events"]
+            .get("post")
+            .is_some());
         assert_eq!(
             paths["/me/writing_nudges/current"]["get"]["externalDocs"]["url"],
             "/api/docs?topic=writing_nudges"
         );
         assert!(paths["/admin/analytics/users"].get("get").is_some());
         assert!(paths["/admin/analytics/user_segments"].get("get").is_some());
-        assert!(paths["/admin/analytics/writing_nudges"].get("get").is_some());
+        assert!(paths["/admin/analytics/writing_nudges"]
+            .get("get")
+            .is_some());
         for path in ["/admin/analytics/devices", "/admin/users/{id}/devices"] {
-            assert_eq!(paths[path]["get"]["externalDocs"]["url"], "/api/docs?topic=devices_analytics");
-            assert!(paths[path]["get"]["description"].as_str().unwrap().contains("Admin only"));
+            assert_eq!(
+                paths[path]["get"]["externalDocs"]["url"],
+                "/api/docs?topic=devices_analytics"
+            );
+            assert!(paths[path]["get"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("Admin only"));
         }
         assert!(paths["/writing_templates"].get("get").is_some());
         assert!(paths["/writing_templates/{id}"].get("get").is_some());
         assert!(paths["/admin/writing_templates"].get("post").is_some());
-        assert!(paths["/admin/writing_templates/{id}"].get("patch").is_some());
+        assert!(paths["/admin/writing_templates/{id}"]
+            .get("patch")
+            .is_some());
         assert!(paths["/conversations"].get("post").is_some());
-        assert_eq!(paths["/me/conversation_events"]["get"]["externalDocs"]["url"], "/api/docs?topic=conversations");
+        assert_eq!(
+            paths["/me/conversation_events"]["get"]["externalDocs"]["url"],
+            "/api/docs?topic=conversations"
+        );
         assert!(paths["/conversations/{id}/messages"].get("get").is_some());
-        assert!(paths["/conversations/{id}/members/{user_id}"].get("delete").is_some());
+        assert!(paths["/conversations/{id}/members/{user_id}"]
+            .get("delete")
+            .is_some());
         assert!(paths["/conversations/{id}/read"].get("put").is_some());
         assert_eq!(
             paths["/users/{id}/publications"]["get"]["externalDocs"]["url"],
             "/api/docs?topic=blogs"
         );
-        assert!(paths["/posts/{id}/distribution_events"].get("get").is_some());
-        assert!(paths["/posts/{id}/distribution_events"].get("post").is_some());
+        assert!(paths["/posts/{id}/distribution_events"]
+            .get("get")
+            .is_some());
+        assert!(paths["/posts/{id}/distribution_events"]
+            .get("post")
+            .is_some());
         assert!(paths["/blogs/{id}/publications"].get("get").is_some());
         assert!(!paths.contains_key("/users/{id}/blog_posts"));
         assert!(!paths.contains_key("/posts/{id}/publications"));
         assert!(!paths.contains_key("/blogs/{id}/posts"));
         assert_eq!(
-            docs(Query(DocsQuery { topic: Some("post_distribution_events".into()) })).await.status(),
+            docs(Query(DocsQuery {
+                topic: Some("post_distribution_events".into())
+            }))
+            .await
+            .status(),
             StatusCode::OK
         );
         assert_eq!(
-            docs(Query(DocsQuery { topic: Some("post_publications".into()) })).await.status(),
+            docs(Query(DocsQuery {
+                topic: Some("post_publications".into())
+            }))
+            .await
+            .status(),
             StatusCode::NOT_FOUND
         );
         assert_eq!(

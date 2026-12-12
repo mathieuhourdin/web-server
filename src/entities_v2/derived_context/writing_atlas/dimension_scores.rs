@@ -350,9 +350,11 @@ impl Period {
                 .ok_or_else(|| bad_request("Date range is out of bounds"))
         };
         let end = match self.to {
-            Some(to) => Some(start(
-                to.succ_opt().ok_or_else(|| bad_request("Date range is out of bounds"))?,
-            )?),
+            Some(to) => {
+                Some(start(to.succ_opt().ok_or_else(|| {
+                    bad_request("Date range is out of bounds")
+                })?)?)
+            }
             None => None,
         };
         Ok((self.from.map(start).transpose()?, end))
