@@ -103,7 +103,7 @@ def authorization_code(metadata, env, reject_wrong_verifier=False, check_replay=
         raise AssertionError(f"consent page: {status} {hints}")
     forms = Forms()
     forms.feed(body.decode())
-    assert b"Read your finalized, unencrypted Hupo writing" in body, f"No consent scope; forms: {list(forms.forms)}"
+    assert b"Read your unencrypted Hupo writing, including drafts in progress" in body, f"No consent scope; forms: {list(forms.forms)}"
     action, fields = checked_form(body, "consent", env["HUPO_OAUTH_ORIGIN"])
     status, target, _ = request(agent, action, {**fields, "accept": "Yes"})
     assert status in (302, 303) and target.startswith(redirect + "?"), f"OAuth callback: {status}"

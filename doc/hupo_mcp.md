@@ -93,7 +93,14 @@ connector ID `hupo-chatgpt`, an exact redirect URI from ChatGPT, a randomly
 generated UUID for `HUPO_OAUTH_PILOT_SUBJECT`, and independent secrets for
 the connector, pilot password, introspection, and issuer database. The pilot
 subject is *not* the Hupo owner ID. Restarting with a changed import file or
-environment does not reconfigure a realm that already exists.
+environment does not reconfigure a realm that already exists: the realm has no
+admin account, so change the same values in the issuer's database, then
+restart the issuer (it caches the realm).
+
+Access tokens last 5 minutes. The connector renews them with a refresh token
+that is single-use (rotated; reusing an old one is refused) and expires after
+30 days without use, or 180 days after login. A shorter session makes the
+connector ask the user to sign in again whenever they come back.
 `provision-production.sh` generates the pilot files on the VM once; keep
 `connector.env` out of Git and share only those connector credentials with the
 pilot user, not `issuer.env` or `api.env`.

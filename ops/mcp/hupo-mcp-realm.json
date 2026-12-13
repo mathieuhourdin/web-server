@@ -9,18 +9,18 @@
   "bruteForceProtected": true,
   "accessTokenLifespan": 300,
   "accessCodeLifespan": 60,
-  "ssoSessionIdleTimeout": 1800,
-  "ssoSessionMaxLifespan": 28800,
+  "ssoSessionIdleTimeout": 2592000,
+  "ssoSessionMaxLifespan": 15552000,
   "revokeRefreshToken": true,
   "refreshTokenMaxReuse": 0,
   "clientScopes": [
     {
       "name": "hupo:read",
-      "description": "Read your finalized, unencrypted Hupo writing",
+      "description": "Read your unencrypted Hupo writing, including drafts in progress",
       "protocol": "openid-connect",
       "attributes": {
         "display.on.consent.screen": "true",
-        "consent.screen.text": "Read your finalized, unencrypted Hupo writing",
+        "consent.screen.text": "Read your unencrypted Hupo writing, including drafts in progress",
         "include.in.token.scope": "true"
       }
     }
